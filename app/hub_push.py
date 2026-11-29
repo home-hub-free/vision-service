@@ -27,6 +27,7 @@ import urllib.error
 import urllib.request
 from typing import Dict, List, Optional, Tuple
 
+from . import roomread
 from .actions import Hint, activity_hint
 from .config import cfg
 
@@ -138,9 +139,12 @@ def room_digest_payload(zone: str, snapshot_people: List[dict],
     # T2a (plan §4.2a): context-rule hint over the same signals — additive, hedged
     # downstream ("likely …"/"possibly …"), held through brief dropouts (hysteresis).
     # `hour`/`now` are injectable for tests.
-    hint = _held_hint(zone, activity_hint(zone, snapshot_people, hour=hour),
-                      occupied=len(people) > 0,
-                      now=time.time() if now is None else now)
+    # Since 2026-11-29 a fresh room READING (app/roomread.py: a local model looked) takes the
+    # slot; the rule table only speaks when there is none (reading off, eyes down, stale).
+    now = time.time() if now is None else now
+    read = roomread.current_hint(zone, now) if people else None
+    hint = read or _held_hint(zone, activity_hint(zone, snapshot_people, hour=hour),
+                              occupied=len(people) > 0, now=now)
     if hint:
         body["activity_hint"], body["activity_hint_conf"] = hint
     return body

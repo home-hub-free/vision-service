@@ -51,10 +51,26 @@ dashboard plumbing. Identity lights up when a real backend is installed (see bel
 | `GET /hls/{cam}/live.m3u8` | HLS playback (recorder output) |
 | `GET /occupancy` · `/who_is_here?zone=` | the agent's PULL world-model snapshot |
 | `GET /history/who-came-by` · `/history/events` · `/history/segment` | answerable history from the event index (never video) |
+| `GET /room/{zone}/look` · `/room/{zone}` · `/room` · `/room/{zone}/history?minutes=` | **room reading**: look NOW on demand / the last fresh look / all rooms / the looks taken (words only) |
 | `POST /faces/enroll` · `/faces/forget` · `GET /faces/profiles` | Face-ID enrollment (dashboard, bearer-auth) |
 | `GET /people` · `GET /faces/thumb/{id}` | every labelled person (household + default-id'd guests) + their captured face |
 | `POST /guests/{id}/name` · `/guests/{id}/promote` · `DELETE /guests/{id}` | admin labels a person / links to a member (bearer-auth) |
 | `POST /people/review/triage` | "Clean up": list (dry run) / discard (`apply`) review cards no human could identify (bearer-auth) |
+
+**Room reading (2026-11-29, `app/roomread.py`):** the house reads the room, it does not describe it.
+On demand only (`GET /room/{zone}/look`), one frame of a room goes to the house's own local model
+(the live Gemma with its vision file, `VISION_ROOM_READ_URL`, normally `http://127.0.0.1:8083`;
+no second model) and comes back as a small reading in the model's own words: `que_pasa` (eight
+words at most), `juntos`, `ritmo`. Skipped when nobody is seen, the camera is private, or the room
+has no IP camera; a look younger than 15 s is reused. Callers: the listen service when it gathers
+facts for a decision (`nlu/listen/engine.py` `room_look`) and the command reader on a question
+about the house or its people (`nlu/move/house.py` `_looks`). A look younger than
+`VISION_ROOM_READ_STALE_S` (120) also rides the hub digest as `activity_hint`, with the rule
+table (`app/actions.py`) as the fallback. Looks are kept in `data/roomread.db`; frames are never
+stored by it and never leave the box. There is no timer: `VISION_ROOM_READ_INTERVAL_S` (default 0)
+turns background looks on. Do not force the answer into a list with a grammar: the model is not
+shown a grammar's options and bends its answer to the nearest allowed word (measured: a street
+photo read "cocinando o limpiando").
 
 **Label everyone by default + surface faces (§6):** every detected person is
 auto-labelled with a stable id (`guest:N`) + a friendly "Person N" label + a captured

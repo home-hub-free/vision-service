@@ -229,6 +229,17 @@ class Config:
     # a DIFFERENT fired hint clears/replaces it immediately.
     hint_hold_s: float = field(default_factory=lambda: _f("VISION_HINT_HOLD_S", 30.0))
 
+    # ── Room reading (app/roomread.py): a local model that can see reads each occupied room ─
+    # Empty URL = off (the rule-table hint above is then the only activity hint). The URL is an
+    # OpenAI-compatible llama-server with image input: the live house model (:8083, Gemma + its vision file).
+    room_read_url: str = field(default_factory=lambda: os.getenv("VISION_ROOM_READ_URL", ""))
+    # Background looks per occupied room, every N seconds. 0 = none: looks happen only on demand
+    # (GET /room/{zone}/look), the default since 2026-11-29.
+    room_read_interval_s: float = field(default_factory=lambda: _f("VISION_ROOM_READ_INTERVAL_S", 0.0))
+    # A look older than this is no longer the room's state.
+    room_read_stale_s: float = field(default_factory=lambda: _f("VISION_ROOM_READ_STALE_S", 120.0))
+    room_read_keep_days: float = field(default_factory=lambda: _f("VISION_ROOM_READ_KEEP_DAYS", 30.0))
+
     # ── T1 posture: pose → body state (plan §3 — CPU, motion-gated, cost-gated) ─
     # "null" ships the tier dark; "ultralytics" runs yolov8n-pose on the SAME cadence
     # as detect, only on frames that already have person tracks. `pose_every_n` is the

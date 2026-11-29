@@ -23,8 +23,9 @@ from .ingest import init_ingestion
 from .perception import annotate_face_in_thumb, assess_thumb_quality
 from .reaper import OccupancyReaper
 from .retention import Janitor
+from .roomread import RoomReader
 from .routes import (camctl, enroll, gpuyield, guests, imaging, occupancy, privacy, ptz,
-                     recordings, streams)
+                     recordings, roomread as roomread_routes, streams)
 from .state import gallery, index
 from .supervisor import Supervisor
 
@@ -32,11 +33,12 @@ _supervisor: Supervisor | None = None
 _janitor: Janitor | None = None
 _face_auditor: FaceAuditor | None = None
 _reaper: OccupancyReaper | None = None
+_room_reader: RoomReader | None = None
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    global _supervisor, _janitor, _face_auditor, _reaper
+    global _supervisor, _janitor, _face_auditor, _reaper, _room_reader
     init_ingestion()
     # Legacy guest thumbs (full-person crops) get their face located lazily at
     # review time — wire the perception-backed annotator into the gallery here so
@@ -56,6 +58,10 @@ async def lifespan(_app: FastAPI):
         # silent folds when two member profiles start reading confusably alike.
         _face_auditor = FaceAuditor(gallery)
         _face_auditor.start()
+    if cfg.room_read_url and cfg.room_read_interval_s > 0:
+        # Optional background looks (app/roomread.py); off by default, looks are on demand.
+        _room_reader = RoomReader()
+        _room_reader.start()
     print(f"[vision] up on :{cfg.port} (backend={cfg.backend}/{cfg.face_backend}, "
           f"rec={cfg.rec_mode_default}, ingestion={cfg.ingestion_enabled})", flush=True)
     try:
@@ -69,6 +75,8 @@ async def lifespan(_app: FastAPI):
             _face_auditor.stop()
         if _reaper:
             _reaper.stop()
+        if _room_reader:
+            _room_reader.stop()
 
 
 app = FastAPI(title="home-hub vision-service", lifespan=lifespan)
@@ -89,6 +97,7 @@ app.include_router(camctl.router)
 # Privacy mode: per-camera stop-streaming/recording switch (via the hub proxy).
 app.include_router(privacy.router)
 app.include_router(gpuyield.router)
+app.include_router(roomread_routes.router)
 
 # HLS playback (§6/§11.5 alternative delivery) — the recorder writes live.m3u8 here.
 os.makedirs(cfg.hls_dir, exist_ok=True)
