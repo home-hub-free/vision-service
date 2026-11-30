@@ -6,7 +6,7 @@ A lightweight sqlite index in the vision-service. Two tables on one common clock
   * `events`   — every salient occupancy/identity edge (`person_entered`,
     `identified=David`, `guest_arrived`, …) with its timestamp.
 
-This is what lets the agent answer "who came by today?" / "was anyone in the kitchen
+This is what lets the house answer "who came by today?" / "was anyone in the kitchen
 at 3pm?" from the INDEX — never by watching frames (§7, §9.4) — and lets the dashboard
 jump from a timeline marker straight to the segment that contains it.
 
@@ -101,10 +101,10 @@ class EventIndex:
     def sync_file_segments(self, cam_id: str, zone: str, rec_dir: str,
                            entries, protect=()) -> int:
         """Reconcile one camera's rows with its on-disk files (footage.py): insert
-        a row per new finished mp4, purge the legacy recorder-run rows that
-        pointed at the DIRECTORY (unplayable + never-closing — see footage.py),
-        and purge rows under THIS rec_dir whose file the scan no longer vouches
-        for (deleted out-of-band, or a stranded moov-less chunk footage.py now
+        a row per new finished mp4, purge any row that
+        points at the DIRECTORY (unplayable — see footage.py),
+        and purge rows under THIS rec_dir whose file the scan does not vouch
+        for (deleted out-of-band, or a stranded moov-less chunk footage.py
         excludes) — `protect` shields still-settling files from that purge.
         One transaction under the module lock so concurrent route calls can't
         double-insert a file. Returns how many rows were added."""

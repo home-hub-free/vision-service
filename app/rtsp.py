@@ -84,7 +84,7 @@ def iter_rtsp_frames(url: str, should_stop: Callable[[], bool]) -> Iterator[byte
     # OPEN/READ_TIMEOUT drive OpenCV's FFmpeg interrupt callback (default 30s), which is
     # what actually bounds a blocked read when the camera power-cycles under us. Without
     # these, a dead stream took 30s/read x rtsp_max_read_misses (~15 min!) to surface to
-    # the reconnect loop — seen live 2026-07-03 as the MC200 "stalled" tile after a replug.
+    # the reconnect loop — seen live as the MC200 "stalled" tile after a replug.
     timeout_ms = int(cfg.rtsp_timeout_s * 1000)
     cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG, [
         cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, timeout_ms,

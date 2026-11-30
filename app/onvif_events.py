@@ -9,11 +9,9 @@ edges into box signals (docs/CAMERA_ONVIF_CONTROL_PLAN.md §3):
         (`VISION_DETECT_ON_MOTION`, see camera.py; SMALL_MODELS_PLAN "sense with
         small nets": no full inference on provably-empty scenes);
       - MQTT `homehub/<zone>/<camId>/motion` (provenance `camera_motion`) — the
-        memory lane keeps the history; the agent lane drops `motion` as pull-lane
-        (like `occupancy` — raw motion must not wake the agent).
-  * `.../TamperDetector/Tamper` (IsTamper) → MQTT `tamper` channel — this one DOES
-    ride through the agent lane: a covered/moved camera is a high-salience
-    security event (SECURITY_HARDENING_PLAN), and memory keeps it too.
+        memory lane keeps the history (raw motion is telemetry, like `occupancy`).
+  * `.../TamperDetector/Tamper` (IsTamper) → MQTT `tamper` channel: a covered/moved camera is a
+    high-salience security event (SECURITY_HARDENING_PLAN); memory keeps it.
 
 Reconnect discipline mirrors rtsp.py: any failure (camera reboot, subscription
 expiry, network) → log, exponential backoff, resubscribe. A dead camera or broker

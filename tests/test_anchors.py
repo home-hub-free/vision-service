@@ -4,7 +4,7 @@ A member's face profile is their individually-stored, quality-gated enroll
 embeddings; matching scores against the top-3 nearest anchors. Nothing at runtime
 folds into them (see test_gallery/test_identity_swap for the immutability tests) —
 these tests pin the anchor mechanics themselves: scoring, the cap, reset-on-enroll
-for legacy centroids, and rebuild replacing the set.
+for anchor-less centroids, and rebuild replacing the set.
 """
 import json
 import os
@@ -88,12 +88,12 @@ def test_anchor_cap_keeps_newest():
 
 
 def test_first_gated_enroll_resets_a_legacy_polluted_centroid():
-    """A legacy member (running-mean centroid, no anchors — possibly polluted with
+    """An anchor-less member (running-mean centroid, no anchors — possibly polluted with
     someone else's face) gets their profile REPLACED by clean anchors on the first
     new enroll, not nudged: the pollution doesn't get to keep 99% of the vote."""
     g = _g()
     conn = g._db()
-    try:  # a badly polluted legacy centroid with a heavy samples count
+    try:  # a badly polluted anchor-less centroid with a heavy samples count
         conn.execute("INSERT INTO faces (user_id, name, embedding, samples) VALUES (?,?,?,208)",
                      ("u1", "David", json.dumps(_vec(9.0))))
         conn.commit()

@@ -3,8 +3,8 @@
 The cheapest rung of the action-recognition ladder (VISION_CONTEXT_TIERS_PLAN §4,
 candidate 2a): pure code over the signals T0/T1 already produce — no model, ~0 ms,
 evaluated only at digest-build time (never per frame). The output is a HINT, not a
-fact: a short label ("making breakfast or coffee") plus a confidence tier the
-gateway renders hedged ("likely …" for medium, "possibly …" for low). The AGENT
+fact: a short label ("making breakfast or coffee") plus a confidence tier a
+consumer renders hedged ("likely …" for medium, "possibly …" for low). The AGENT
 does the final intent interpretation — these rules only move the prior; they never
 assert what they can't see. Rules are anchored on the same max-dwell person
 `zone_activity` uses, so the hint and the T0 activity word describe the same

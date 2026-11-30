@@ -1,6 +1,6 @@
 """Per-file footage indexing (footage.py) — the segments table mirrors disk.
 
-Found live 2026-07-06 on the playback UI's first real use: recorder-run rows
+Found live on the playback UI's first real use: recorder-run rows
 pointed at the recordings DIRECTORY (clip route 404'd on every row — isfile
 guard) and SIGKILLed shutdowns left rows open forever (overlapping every future
 day). These tests pin the replacement: rows come from the actual mp4 files.
@@ -61,8 +61,8 @@ def test_sync_indexes_files_idempotently_and_purges_legacy_dir_rows(tmp_path):
     os.makedirs(rec_dir)
     idx = EventIndex(str(tmp_path / "idx.db"))
 
-    # The legacy shape: a recorder-run row pointing at the DIRECTORY, never closed —
-    # including one aimed at an OLD directory from before a camera rename.
+    # A row pointing at the DIRECTORY, never closed —
+    # including one aimed at another directory (a renamed camera).
     legacy = idx.open_segment("cam1", "sala", rec_dir, start_ts=time.time() - 86400)
     renamed = idx.open_segment("cam1", "sala", os.path.join(rec_root, "cam1-oldname"),
                                start_ts=time.time() - 86400)

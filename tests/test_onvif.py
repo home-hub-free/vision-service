@@ -1,7 +1,7 @@
 """ONVIF client — verb→SOAP-body shapes, token traps, clamps, capability caching.
 
 Fixtures under fixtures/onvif/ are REAL responses captured from the MC200
-(2026-07-03) via tools/onvif_cli.py — the client is asserted against the exact
+via tools/onvif_cli.py — the client is asserted against the exact
 XML the camera actually speaks (pull_messages_motion.xml is the one synthetic,
 spec-shaped exception; see its header).
 """
@@ -158,7 +158,7 @@ def test_set_imaging_merges_clamps_and_orders_elements():
 
 def test_set_imaging_ignores_ir_cut_when_camera_lacks_it():
     # The MC200's current fw has no IrCutFilter in GetImagingSettings (verified
-    # 2026-07-03) — asking for ir_cut must not write the element (strict stacks 400).
+    # live) — asking for ir_cut must not write the element (strict stacks 400).
     c, t = make_client(fx("get_video_sources"), fx("imaging_get_settings"), "<ok/>")
     merged = c.set_imaging({"ir_cut": "ON", "sharpness": 60})
     assert "ir_cut" not in merged

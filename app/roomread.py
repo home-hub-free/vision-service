@@ -1,4 +1,4 @@
-"""Room reading — the house READS the room, it does not describe it (david, 2026-11-29).
+"""Room reading — the house READS the room, it does not describe it (david's ruling).
 
 The house's own model can see (the live Gemma with its vision file, `cfg.room_read_url`; no second
 copy of the model). It is asked ON DEMAND (`look_now`, GET /room/{zone}/look): when Catalina is
@@ -7,14 +7,14 @@ answers a small reading in the model's own words: what is going on (eight words 
 people are doing it together, and the pace. No clothing, no names, no head count (counts and
 names stay with the detector and the face gallery, which are better at them).
 
-Why its own words and not a list of activities: a first version forced the answer into a fixed
-list with a grammar. The model was never shown the list, so the grammar bent whatever it meant
+Why its own words and not a list of activities: forcing the answer into a fixed list with a
+grammar does not work. The model is not shown the list, so the grammar bends whatever it means
 into the nearest allowed word (a street photo read "cocinando o limpiando"; asked freely the
 same model said "caminan por la calle"). The reader is an LLM; a short true phrase serves it
-better than a category chosen by us. Every option the answer may use is now in the prompt.
+better than a category chosen by us. Every option the answer may use is in the prompt.
 
-A background look every `cfg.room_read_interval_s` exists but is off by default (0): david,
-2026-11-29, no constant looking.
+A background look every `cfg.room_read_interval_s` exists but is off by default (0): david's
+ruling, no constant looking.
 
 Two ways out, both for Catalina:
 - pull: GET /room/{zone}/look (look now), /room/{zone} (the last fresh look), /room/{zone}/history;

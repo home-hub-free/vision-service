@@ -1,8 +1,8 @@
 """Presence-gated perception — don't run GPU vision on rooms nobody is in.
 
-User directive 2026-07-10: gate the heavy vision pipeline on the hub's presence/motion
+User directive: gate the heavy vision pipeline on the hub's presence/motion
 sensors per zone — a camera whose zone shows no sign of anyone should not be burning
-GPU on detection/face-ID. Zones WITHOUT a presence-capable sensor keep today's
+GPU on detection/face-ID. Zones WITHOUT a presence-capable sensor keep the
 always-on behaviour (the hub's GET /presence simply has no row for them).
 
 Safety posture (this gate must never blind the house):

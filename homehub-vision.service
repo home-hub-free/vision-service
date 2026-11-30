@@ -4,10 +4,10 @@
 #   sudo cp homehub-vision.service /etc/systemd/system/
 #   sudo systemctl daemon-reload && sudo systemctl enable --now homehub-vision
 #
-# Ships runnable with VISION_BACKEND=null (no GPU): M0 stream + view + recording.
+# Runs with VISION_BACKEND=null too (no model): stream + view + recording.
 # For real identity set VISION_BACKEND=ultralytics / VISION_FACE_BACKEND=insightface
-# in .env and install the extras (requirements.txt). The GPU (R9700) is shared with
-# llama-server (:8083) + Fish TTS (:8100) — uncomment HIP_VISIBLE_DEVICES + the
+# in .env and install the extras (requirements.txt). The GPUs (R9700) are shared with
+# llama-server (:8083) + tts-service (:8100) — uncomment HIP_VISIBLE_DEVICES + the
 # render/video groups ONLY when running a GPU backend, and watch voice TTFA (§11.1).
 [Unit]
 Description=home-hub vision-service (camera perception, occupancy + identity)

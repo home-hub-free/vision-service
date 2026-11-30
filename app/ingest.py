@@ -1,10 +1,9 @@
 """Ingestion producer — the vision-service's OWN feed into the memory/LLM layer.
 
-Per CAMERA_VISION_PLAN §5.2 the vision-service is its own MQTT producer; it does NOT
+The vision-service is its own MQTT producer; it does NOT
 route through the hub. It publishes to the SAME topic scheme the hub's ingestion seam
-uses — `homehub/<zone>/<camId>/<channel>` — so Node-RED's existing two lanes pick it
-up unchanged: `mqtt-to-memory` keeps everything; `mqtt-to-agent` applies the salience
-gate (§8). Semantics mirror the hub seam exactly (server/src/clients/ingestion.ts):
+uses — `homehub/<zone>/<camId>/<channel>` — so Node-RED's `mqtt-to-memory` flow picks it
+up and keeps everything. Semantics mirror the hub seam exactly (server/src/clients/ingestion.ts):
 
   * fire-and-forget QoS 0, gated on a live broker connection (dropped, never buffered,
     if Mosquitto is down — best-effort telemetry, never control traffic);
@@ -105,14 +104,12 @@ def publish_signal(zone: str, cam_id: str, channel: str, value, meta: Optional[d
     """Publish one raw camera signal (ONVIF motion/tamper — CAMERA_ONVIF_CONTROL_PLAN §3)
     on the same bus. `source` stays "device": the camera computed it autonomously. The
     `provenance` meta ("camera_motion"/"camera_tamper") distinguishes it from YOLO-person
-    downstream. Routing is by CHANNEL name: `motion` is pull-lane (memory only — the
-    agent gate drops it like `occupancy`); `tamper` rides through and wakes the agent."""
+    downstream. Both `motion` and `tamper` are kept by memory."""
     _publish(zone, cam_id, channel, value, "device", meta)
 
 
 def publish_edge(edge: Edge, occupancy_count: int) -> None:
-    """Map one salient occupancy edge onto the ingestion bus (§5.2). The agent lane's
-    salience gate decides which of these actually wake it (§8); memory keeps all."""
+    """Map one salient occupancy edge onto the ingestion bus; memory keeps all."""
     meta = {"identity": edge.identity.as_meta()} if edge.identity.cls != "unknown" else {}
     # The named edge itself, so Node-RED can route on `edge` (person_entered, …).
     meta_edge = {**meta, "edge": edge.edge}
@@ -121,9 +118,8 @@ def publish_edge(edge: Edge, occupancy_count: int) -> None:
     elif edge.edge in _PERSON_FALSE:
         _publish(edge.zone, edge.cam_id, "person", False, "device", meta_edge)
     elif edge.edge == EDGE_POSTURE_ALERT:
-        # T1 fall-shaped signal (VISION_CONTEXT_TIERS_PLAN §3): its own channel so
-        # Node-RED can route it like `tamper` (through to the agent lane) once the
-        # flow adds the route; memory keeps it either way. Alert-only, no autonomy.
+        # T1 fall-shaped signal (VISION_CONTEXT_TIERS_PLAN §3): its own channel;
+        # memory keeps it. Alert-only, no autonomy.
         _publish(edge.zone, edge.cam_id, "posture_alert", True, "device", meta_edge)
     # Occupancy count snapshot rides every edge (pull-lane signal; deadbanded downstream).
     _publish(edge.zone, edge.cam_id, "occupancy", occupancy_count, "device", {"edge": edge.edge})

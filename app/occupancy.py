@@ -1,18 +1,18 @@
-"""Per-zone occupancy + identity world-model — the digest the agent actually sees.
+"""Per-zone occupancy + identity world-model — the digest that leaves the box.
 
 This is the §8 "classify, don't queue" answer for cameras, and the §4.3 debounce.
 Pixels and per-frame detections never leave the box; this module turns a stream of
 per-camera track observations into:
 
   * a **snapshot** (pull): `who_is_here(zone)` — current presence + identity, read
-    when the agent reasons, never a wake; and
+    on demand by the reader and the listen service; and
   * **salient edges** (push): person_entered / person_identified / guest_arrived /
-    person_left / room_empty — the wake-worthy events, fired ONCE per arrival with a
-    re-arm cooldown so a lingering or flickering person never re-wakes the agent.
+    person_left / room_empty — the events worth publishing, fired ONCE per arrival with a
+    re-arm cooldown so a lingering or flickering person never re-fires.
 
 Edges are debounced at the PERSON level via the presence ledger (`_Presence`):
 tracks flap (a detector dropout on a seated person kills one and a re-detection
-mints another 30–170s later — measured live 2026-07-06), people don't. A vanished
+mints another 30–170s later — measured live), people don't. A vanished
 person goes silently pending for `leave_confirm_s` before ONE truthful person_left
 (stamped with when they were last seen); returns inside the window heal with zero
 edges; unresolved new arrivals hold their entered edge for `identify_settle_s` so
@@ -35,8 +35,8 @@ from typing import Dict, List, Optional, Tuple
 
 from .config import cfg
 
-# Salience classes (§8 / §12.5). PUSH = wakes the agent (edge + cooldown); the raw
-# occupancy snapshot is PULL-only (read via who_is_here, never published as a wake).
+# Salience classes (§8 / §12.5). PUSH = published as an event (edge + cooldown); the raw
+# occupancy snapshot is PULL-only (read via who_is_here).
 EDGE_ENTERED = "person_entered"
 EDGE_IDENTIFIED = "person_identified"
 EDGE_GUEST_ARRIVED = "guest_arrived"
@@ -207,8 +207,7 @@ class OccupancyTracker:
     frame where the face simply wasn't visible.
 
     Edges are emitted from the PRESENCE LEDGER (identity-level), never straight from
-    track lifecycle: a detector losing a seated person for 30–170s (measured live
-    2026-07-06 — ~700 false enter/leave edges in 6h) re-forms a new track, but the
+    track lifecycle: a detector losing a seated person for 30–170s re-forms a new track, but the
     ledger just heals the same person. Named people key by their id (so two cameras
     seeing David in one zone = ONE person); unresolved people key per track but
     ADOPT a pending unknown in the zone (a re-detected stranger is presumed to be
@@ -324,7 +323,7 @@ class OccupancyTracker:
         # presumed to be that person, re-detected after a stillness dropout. Provisional
         # (`assumed`), verified for free when a face reads on this same track. Silent —
         # the entry is already announced, so adoption emits ZERO edges. Kill switch off
-        # (assume_identity=False) → this whole block no-ops (today's behaviour).
+        # (assume_identity=False) → this whole block no-ops.
         if entry is None and not tr.identity.id and cfg.assume_identity:
             ghost = self._adoptable_named_ghost(tr, now)
             if ghost is not None:
@@ -519,7 +518,7 @@ class OccupancyTracker:
     def _drop_track(self, tr: _Track, now: float) -> None:
         """Retire one aged-out track and let its LEDGER entry react (pending-left) —
         never a direct edge. Shared by the per-frame `_expire` and the frame-
-        independent `reap` (2026-07-19 ghost fix)."""
+        independent `reap`."""
         entry = self._presence.get((tr.zone, tr.announced_identity or ""))
         if entry is not None:
             entry.tracks.discard(tr.key)
@@ -544,11 +543,10 @@ class OccupancyTracker:
         del self._tracks[tr.key]
 
     def reap(self, now: Optional[float] = None) -> List[Edge]:
-        """Time-based ledger heartbeat, INDEPENDENT of frame arrival (2026-07-19 ghost
-        fix). `_sweep` used to run only inside `update()` — i.e. only when some camera
-        delivered a frame — so a stalled/offline/privacy-paused pipeline left every
-        pending-left ghost (and the idle camera's live tracks) frozen in the snapshot
-        forever. This is the same sweep `update()` runs, plus a global pass expiring
+        """Time-based ledger heartbeat, INDEPENDENT of frame arrival. `update()`
+        runs only when some camera delivers a frame, so without this a stalled/offline/
+        privacy-paused pipeline would leave every pending-left ghost (and the idle camera's
+        live tracks) frozen in the snapshot. This is the same sweep `update()` runs, plus a global pass expiring
         tracks NO camera has reported for leave_grace_s (an idle camera never calls
         `_expire` for its own zone). Called by the periodic reaper thread (app/reaper.py);
         emits the same debounced edges update() would, so leaves stay truthful."""
@@ -578,7 +576,7 @@ class OccupancyTracker:
             # confirms left promptly, exactly as before. Zones with no sensor (None)
             # keep the 120s behaviour.
             #
-            # 2026-07-19 ghost fix — two hard bounds this hold was missing:
+            # Two hard bounds on this hold:
             #   * household-only (`cls`, not a truthy id): a conf-0.2 `guest:<n>` cluster
             #     is a noise hypothesis, not a verified person — held guests piled up
             #     ~109 immortal ghosts in sala (each flapped guest track mints a FRESH

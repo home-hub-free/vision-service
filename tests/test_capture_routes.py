@@ -43,7 +43,7 @@ def test_list_serve_delete_and_rebuild_flow(gallery):
     david, ana = _vec(1.0), _vec(2.0)
     gallery.enroll("u1", "David", david, thumb=JPEG)   # capture: enroll
     gallery.resolve(david, thumb=JPEG)                 # capture: match (reinforces too)
-    # Pollution: Ana's face archived under David (simulates the pre-fix reinforce).
+    # Pollution: Ana's face archived under David (a polluted reinforce fold).
     gallery._capture("match", ana, JPEG, resolved_id="u1", score=0.4)
 
     r = client.get("/faces/u1/captures")

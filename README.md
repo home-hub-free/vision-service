@@ -1,6 +1,6 @@
 ---
 title: vision-service
-summary: Local-first camera perception (:8130) — MJPEG/RTSP readers → person/face → occupancy/identity world-model to the agent; run, milestones, endpoints, contracts, validation spike.
+summary: Local-first camera perception (:8130) — MJPEG/RTSP readers → person/face → occupancy/identity world-model for the house, plus the on-demand room reading; run, endpoints, contracts, adding a camera.
 status: LIVE
 owner: vision-service
 updated: 2026-07-04
@@ -9,39 +9,34 @@ tags: [vision, camera, perception, python]
 
 # vision-service
 
-Local-first camera perception for home-hub. Implements CAMERA_VISION_PLAN.md §4/§9:
-the ESP32-CAM is a dumb MJPEG sensor; **all intelligence runs here** (the box). This
-service is the single consumer of each camera stream and turns pixels into a small,
-debounced **occupancy/identity world-model** that flows to the agent through the
-existing ingestion seam (MQTT → Node-RED → memory + agent). The agent never sees
-frames — only digested events + a queryable snapshot.
+Local-first camera perception for home-hub. A camera is a dumb sensor (an ESP32-CAM
+serving MJPEG, or an IP camera serving RTSP); **all intelligence runs here** (the box).
+This service is the single consumer of each camera stream and turns pixels into a small,
+debounced **occupancy/identity world-model**. Frames never leave the box — only digested
+events and a queryable snapshot do.
 
 ```
-ESP32-CAM ──HTTP MJPEG──► vision-service ──► occupancy/identity world-model
- (/stream :81)             decode → YOLO person → ByteTrack         │
-                            → SCRFD face → ArcFace embed            ├─► MQTT (homehub/<zone>/<cam>/person|occupancy, meta.identity)
-                            → match gallery {household, guest}      ├─► dashboard: annotated stream + WHO is here + enroll + guests
-                            → recording + retention + event index   └─► agent: /occupancy /who_is_here /history/* (pull) + edges (push)
+camera ──MJPEG / RTSP──► vision-service ──► occupancy/identity world-model
+                          decode → YOLO person → ByteTrack         │
+                          → SCRFD face → ArcFace embed             ├─► MQTT (homehub/<zone>/<cam>/person|occupancy, meta.identity) → memory
+                          → match gallery {household, guest}       ├─► hub POST /perception (the per-zone digest in GET /state `rooms`)
+                          → recording + retention + event index    ├─► dashboard: annotated stream + who is here + enroll + guests + recordings
+                                                                   └─► pull: /occupancy /who_is_here /history/* /room/<zone>/look
 ```
 
-Port **:8130**, behind nginx at `/vision/`. Parallels the other box services
-(memory-service, tts-service, voice-pipeline, speaker-id).
+Port **:8130**, behind nginx at `/vision/`. Person detection is `VISION_BACKEND=ultralytics`
+and face identity `VISION_FACE_BACKEND=insightface`, both on the CPU (`VISION_DEVICE=cpu`).
+`VISION_BACKEND=null` is a first-class mode: it streams, records, prunes, syncs the roster
+and serves every dashboard route without any model, and a backend that fails to import
+falls back to it instead of crashing.
 
-## Run (null/CPU build — M0, no GPU, no torch)
+## Run
 ```bash
-./setup.sh                 # venv + web/MQTT deps + .env
+./setup.sh                 # venv + deps + .env
 .venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8130
 # or: sudo cp homehub-vision.service /etc/systemd/system && sudo systemctl enable --now homehub-vision
+curl -s http://127.0.0.1:8130/health     # liveness + backend + camera summary
 ```
-The null build streams, records, prunes, syncs the roster, and serves all the
-dashboard plumbing. Identity lights up when a real backend is installed (see below).
-
-## Milestones (each ships standalone — §10)
-- **M0** stream + view + record (`VISION_BACKEND=null`) — works today.
-- **M1** presence + occupancy: `pip install ultralytics`, `VISION_BACKEND=ultralytics`.
-- **M2** household identity: `pip install insightface onnxruntime`, `VISION_FACE_BACKEND=insightface` + Face-ID enroll.
-- **M3** guests: auto-clustering is on; review/promote via `/vision/guests`.
-- **M4** recording + history: `/vision/history/*` over the event index.
 
 ## Endpoints
 | Route | Purpose |
@@ -49,15 +44,19 @@ dashboard plumbing. Identity lights up when a real backend is installed (see bel
 | `GET /health` | liveness + backend/camera summary |
 | `GET /stream/{cam}` · `/stream/{cam}/raw` · `/snapshot/{cam}` | live view (annotated / raw) — the dashboard views HERE, never the cam |
 | `GET /hls/{cam}/live.m3u8` | HLS playback (recorder output) |
-| `GET /occupancy` · `/who_is_here?zone=` | the agent's PULL world-model snapshot |
+| `GET /occupancy` · `/who_is_here?zone=` | the world-model snapshot (pull) |
 | `GET /history/who-came-by` · `/history/events` · `/history/segment` | answerable history from the event index (never video) |
 | `GET /room/{zone}/look` · `/room/{zone}` · `/room` · `/room/{zone}/history?minutes=` | **room reading**: look NOW on demand / the last fresh look / all rooms / the looks taken (words only) |
 | `POST /faces/enroll` · `/faces/forget` · `GET /faces/profiles` | Face-ID enrollment (dashboard, bearer-auth) |
 | `GET /people` · `GET /faces/thumb/{id}` | every labelled person (household + default-id'd guests) + their captured face |
-| `POST /guests/{id}/name` · `/guests/{id}/promote` · `DELETE /guests/{id}` | admin labels a person / links to a member (bearer-auth) |
+| `POST /guests/{id}/name` · `/guests/{id}/promote` · `/merge` · `/reject` · `DELETE /guests/{id}` | admin labels a person / links to a member (bearer-auth) |
+| `GET /people/review` | the review queue: unnamed people worth a human answer |
 | `POST /people/review/triage` | "Clean up": list (dry run) / discard (`apply`) review cards no human could identify (bearer-auth) |
+| `GET /faces/health` · `POST /faces/audit` · `GET/POST /faces/thresholds` | the gallery's health check and its thresholds |
+| `GET /recordings/cameras` · `/recordings/{cam}/segments` · `/clip/{seg}` · `/thumb/{seg}` | footage review (list = bearer-auth; clip bytes = signed short-TTL token) |
+| `GET/POST /privacy` · `/ptz/{cam}/*` · `/imaging/{cam}` · `/camctl/{cam}` | camera privacy mode, pan/tilt, image settings, capabilities |
 
-**Room reading (2026-11-29, `app/roomread.py`):** the house reads the room, it does not describe it.
+**Room reading (`app/roomread.py`):** the house reads the room, it does not describe it.
 On demand only (`GET /room/{zone}/look`), one frame of a room goes to the house's own local model
 (the live Gemma with its vision file, `VISION_ROOM_READ_URL`, normally `http://127.0.0.1:8083`;
 no second model) and comes back as a small reading in the model's own words: `que_pasa` (eight
@@ -72,42 +71,38 @@ turns background looks on. Do not force the answer into a list with a grammar: t
 shown a grammar's options and bends its answer to the nearest allowed word (measured: a street
 photo read "cocinando o limpiando").
 
-**Label everyone by default + surface faces (§6):** every detected person is
+**Label everyone by default + surface faces:** every detected person is
 auto-labelled with a stable id (`guest:N`) + a friendly "Person N" label + a captured
 face thumbnail. The dashboard People panel (Settings → Household) shows each face beside
 its label so the **admin** (any authenticated member) can name them or link them to a
 household member — those write endpoints are bearer-auth gated.
 
-## Contracts (locked — §12)
+## Contracts
 1. **Declare** `stream` block — stored by the hub (`captureStreamDeclare`), read via `/get-devices`.
-2. **Ingestion** — `homehub/<zone>/<cam>/person|occupancy`, `source:"device"`, `meta.identity` (§5.1).
+2. **Ingestion** — `homehub/<zone>/<cam>/person|occupancy`, `source:"device"`, `meta.identity`.
 3. **`EventMeta.identity`** — additive hub type (`server/src/clients/ingestion.ts`).
 4. **Roster/enroll** — `/get-devices` + `/auth/users` via `HUB_SERVICE_TOKEN`; faces land HERE, not the hub.
-5. **Salience** — push edges (`person_entered` …) vs pull (`occupancy`), gated in Node-RED `mqtt-to-agent`.
+5. **Salience** — edges (`person_entered` …) are pushed; `occupancy` is pulled.
 
 ## Tests
 ```bash
-.venv/bin/pip install pytest
-.venv/bin/python -m pytest tests/      # pure-logic: occupancy debounce, gallery, mjpeg, retention, static-cams
+.venv/bin/python -m pytest tests/      # pure logic: occupancy debounce, gallery, mjpeg, retention, static cams
 ```
+**Trap:** run the tests with a throwaway data dir. Pointed at the live `data/`, they write to the
+production `gallery.db`.
 
-## Validation spike (§2 image-quality go/no-go) — no firmware required
+## Adding a camera
 
-The service pulls any **MJPEG-over-HTTP** source, so you can validate the *whole box
-pipeline* (detect → track → face → ID) against a known-good camera **before** investing
-in ESP32-CAM firmware — the cheapest de-risk and the answer to DECISIONS #3.
+The reader picks the transport by URL scheme (`app/rtsp.is_rtsp`): `http(s)://` → MJPEG
+(`app/mjpeg.py`, ESP32-CAM); `rtsp://` → H.264 decoded via OpenCV's FFmpeg backend
+(`app/rtsp.py`, Reolink/Amcrest/Dahua/Tapo/any ONVIF cam). RTSP needs opencv installed and, for
+codec-copy recording of the main stream, `ffmpeg` on PATH — see requirements.txt. **Dual-stream:**
+point the detect stream at the cheap SUBSTREAM and give a `record_url` MAIN stream (recorded by
+codec-copy — full quality, ~zero CPU). A camera archives footage only when it has an RTSP main stream.
 
-> **Transport: HTTP MJPEG + RTSP/H.264.** The reader auto-selects by URL scheme
-> (`app/rtsp.is_rtsp`): `http(s)://` → MJPEG (`app/mjpeg.py`, ESP32-CAM); `rtsp://` →
-> H.264 decoded via OpenCV's FFmpeg backend (`app/rtsp.py`, Reolink/Amcrest/Dahua/Tapo/
-> any ONVIF cam). RTSP needs opencv installed (reader) and, for codec-copy recording of
-> the main stream, `ffmpeg` on PATH — see requirements.txt. **Dual-stream:** point the
-> reader/detect stream at the cheap SUBSTREAM and give a `record_url` MAIN stream
-> (recorded by codec-copy — full quality, ~zero CPU); see the two-URL form below.
+A source that does not declare itself is added two ways:
 
-Inject a non-declaring source two ways:
-
-**A — `VISION_STATIC_CAMERAS` escape hatch (no hub write).** A comma-list of
+**A — `VISION_STATIC_CAMERAS` (no hub write).** A comma-list of
 `id@zone@url`; the reader picks MJPEG vs RTSP by scheme. For dual-stream, give two
 space-separated URLs — `<detect-substream> <record-mainstream>`:
 ```bash
@@ -132,43 +127,27 @@ camera to another room is a dashboard dropdown change, no redeploy.
 **B — a real declare (exercises the hub path too).** Hand-build the `stream` block:
 ```bash
 curl -sX POST http://127.0.0.1:8088/device-declare -H 'Content-Type: application/json' -d '{
-  "id":"lab-cam","name":"camera","fw_version":"spike",
+  "id":"lab-cam","name":"camera","fw_version":"manual",
   "stream":{"proto":"mjpeg-http","port":81,"path":"/stream","snapshot":"/capture","res":"SVGA","fps":10}}'
 curl -s http://127.0.0.1:8088/get-devices | jq '.[] | select(.deviceCategory=="camera")'
 # the hub reads the IP from the request — declare FROM the cam's host, or assign zone/ip in the dashboard
 ```
 
-Then with a real backend on (below), **[HUMAN/HW]** stand at realistic room
-distance/angle/lighting and check `GET /vision/who_is_here` + the annotated
-`GET /vision/stream/<id>`. Record the verdict in **DECISIONS.md #3**.
+Then check `GET /vision/who_is_here` and the annotated `GET /vision/stream/<id>` while standing
+at realistic room distance, angle and lighting.
 
-## M1/M2: enabling the real backends + the ROCm spike
-
-Defaults run the `null`/CPU build (M0). To turn the brain on:
+## Backends and the GPU
 
 ```bash
-# M1 person-detect:  pip install ultralytics ; VISION_BACKEND=ultralytics
-# M2 face ID:        pip install insightface onnxruntime ; VISION_FACE_BACKEND=insightface
-#                    (Face-ID enroll in dashboard Settings → Household)
+# person detect:  pip install ultralytics ; VISION_BACKEND=ultralytics
+# face ID:        pip install insightface onnxruntime ; VISION_FACE_BACKEND=insightface
 .venv/bin/pip install opencv-python-headless numpy   # frame decode + annotation
 ```
+Both run on the CPU (`VISION_DEVICE=cpu`, `VISION_ORT_PROVIDERS=CPUExecutionProvider`);
+`VISION_DETECT_FPS` (5) is the throttle. `VISION_DEVICE=cuda` (torch-ROCm) and
+`VISION_ORT_PROVIDERS=ROCMExecutionProvider,CPUExecutionProvider` (onnxruntime-ROCm) select a GPU
+runtime; with one, uncomment `HIP_VISIBLE_DEVICES` + the `render`/`video` groups in
+`homehub-vision.service`.
 
-**ROCm spike (DECISIONS #2 — the one real engineering risk, mirrors the TTS ROCm
-friction).** In a throwaway venv, try both runtimes and keep whichever loads a model
-and runs one frame without exploding; record the winner + the working install line in
-`requirements.txt`:
-- **torch-ROCm** (ultralytics-native): `pip install --index-url
-  https://download.pytorch.org/whl/rocm6.2 torch torchvision` → `VISION_DEVICE=cuda`
-  (ROCm maps onto the cuda device string).
-- **onnxruntime-ROCm** (export YOLO→ONNX): `VISION_ORT_PROVIDERS=ROCMExecutionProvider,CPUExecutionProvider`.
-- **CPU fallback is valid** (`VISION_DEVICE=cpu`) — face stages are small; the backend
-  falls back to `null` on import failure, so a bad ROCm day degrades to presence-less
-  streaming, not a crash.
-
-Then **[HUMAN/HW]** measure voice **TTFA with vision running** vs idle and tune
-`VISION_DETECT_FPS` down until within target — record the cap + target in DECISIONS #1.
-For the GPU path, uncomment `HIP_VISIBLE_DEVICES=0` + the `render`/`video` groups in
-`homehub-vision.service` (mirror the TTS unit).
-
-See **DECISIONS.md** for the open calls (GPU/ROCm, retention numbers, fusion, …),
-each wired with a safe default. Biometrics stay on the box; the hub never holds them.
+See **DECISIONS.md** for every knob with its default and how identity, review and recording
+work. Biometrics stay on the box; the hub never holds them.

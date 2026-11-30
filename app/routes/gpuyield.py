@@ -5,8 +5,8 @@ overlapping requests extend, never shorten). GET /yield reports status. LAN-inte
 like the other perception seams; harmless by construction — the worst a caller can
 do is delay detection by 15 seconds, and only until the deadline lapses.
 
-Why: the GPU is shared and continuous detection keeps it 100% busy — measured
-2026-07-10, voice STT and the LLM ran at ~half speed queueing behind vision. A
+Why: the GPU is shared and continuous detection keeps it 100% busy — voice STT
+and the LLM run at ~half speed queueing behind vision. A
 voice turn yields vision for its short duration instead (see app/gpu_yield.py).
 """
 from __future__ import annotations

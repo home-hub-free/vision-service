@@ -11,7 +11,7 @@ So: sample it. When the camera worker finds a face that is present-but-SMALL on 
 substream, it asks this sampler for ONE full-res frame and re-embeds from that. Cost
 profile is near-zero continuous + a burst per event (embedding only happens on new
 tracks and periodic re-verifies, and the sampler is rate-limited per camera). The RTSP
-grab measured ~2.1s per frame on the live C110s (2304×1296, verified 2026-07-06 with
+grab measured ~2.1s per frame on the live C110s (2304×1296, verified with
 the reader+recorder sessions BOTH held — no session-cap problem) and runs on the
 processor thread, so detection pauses ~2s during a grab; the reader keeps draining, so
 the camera never stalls. Make the grab async if that pause ever matters.
@@ -19,7 +19,7 @@ the camera never stalls. Make the grab async if that pause ever matters.
 Source order, probed once and cached:
   1. a declared snapshot URL (`Camera.snapshot_url`),
   2. the ONVIF Media GetSnapshotUri (a single JPEG over HTTP — no extra RTSP session;
-     the C110 faults on it, verified 2026-07-06, so this mostly serves future cams),
+     the C110 faults on it, verified, so this mostly serves future cams),
   3. a one-frame RTSP grab of the main stream (`Camera.record_url`) — works on the
      whole IP-cam fleet, but is a THIRD session next to the reader (substream) and
      recorder (main): some firmware caps concurrent sessions, which shows up here as

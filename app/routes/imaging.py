@@ -3,7 +3,7 @@
 Uses the VIDEO-SOURCE token (`raw_vs1`), never the profile token — the §0 trap.
 Values are 0..100 (the MC200's advertised range for all four); `ir_cut`
 (ON/OFF/AUTO) is accepted but only applied when the camera actually exposes
-IrCutFilter (the MC200's current fw does NOT — verified 2026-07-03; the C110s may).
+IrCutFilter (the MC200's current fw does NOT — verified; the C110s may).
 
   GET  /imaging/{cam_id} — current {brightness,saturation,contrast,sharpness[,ir_cut]}
   POST /imaging/{cam_id} — partial update of the same fields (merged, clamped)

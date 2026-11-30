@@ -61,7 +61,7 @@ class Gallery:
         # Optional hook (wired at app startup to perception.annotate_face_in_thumb;
         # gallery itself stays cv2-free): (thumb_jpeg, centroid) → normalized face
         # box within the thumb, [] for "no face found", None for "engine unavailable".
-        # Used to lazily locate the face in LEGACY person-crop thumbs at review time.
+        # Lazily locates the face in a person-crop thumb that has no stored face box, at review time.
         self.thumb_annotator = None
         # Optional hook (wired at startup to perception.assess_thumb_quality):
         # (thumb_jpeg) → "ok" | reason string, or None for "engine unavailable".
@@ -100,7 +100,7 @@ class Gallery:
                        last_seen  TEXT NOT NULL DEFAULT (datetime('now')),
                        promoted_user_id TEXT)"""
             )
-            # Migrate older DBs that predate the face-thumbnail column.
+            # The face-thumbnail column.
             self._ensure_column(conn, "faces", "thumb", "BLOB")
             self._ensure_column(conn, "guests", "thumb", "BLOB")
             # "Not me" answers from the review flow — JSON list of users.id this
@@ -108,7 +108,7 @@ class Gallery:
             self._ensure_column(conn, "guests", "rejected_user_ids", "TEXT")
             # Where the face sits WITHIN the stored thumb (normalized [x,y,w,h] JSON)
             # so the review card can ring exactly the face the question is about.
-            # NULL = not known yet (legacy thumb, annotated lazily); "[]" = the engine
+            # NULL = not known yet (annotated lazily); "[]" = the engine
             # looked and found no face (don't re-run).
             self._ensure_column(conn, "guests", "thumb_box", "TEXT")
             # Cached triage verdict for the stored thumb ("ok" or a reason — see
@@ -120,9 +120,8 @@ class Gallery:
             # scheduled auditor re-scores promotions against anchors and detaches the
             # ones that drift below the coherence bar — but it must only ever undo its
             # OWN work: silently reverting a human answer (and re-queuing the card)
-            # created a detach↔re-confirm loop the household could never win (measured
-            # 2026-07-08: 118 auto-detaches vs 184 re-promotes on the same cards).
-            # NULL (legacy rows) is treated as human — sticky, never auto-detached.
+            # is a detach↔re-confirm loop the household can never win.
+            # NULL is treated as human — sticky, never auto-detached.
             self._ensure_column(conn, "guests", "promoted_by", "TEXT")
             # Runtime-adjustable recognition thresholds (the auto-heal/match/suggest
             # knobs). Empty = use the config.py/env defaults; a row overrides it live so
@@ -148,12 +147,11 @@ class Gallery:
             )
             # Anchor set — a member's face profile IS these individually-stored,
             # quality-gated enroll embeddings. Matching scores a live face against
-            # the top-k nearest anchors; nothing at runtime ever mutates them (the
-            # 2026-07-07 lesson: every "self-improving" fold into a shared running
-            # mean — reinforce, promote — was a pollution channel; a running mean of
-            # noise is what made two members converge to cos 0.702 and swap names).
+            # the top-k nearest anchors; nothing at runtime ever mutates them (every
+            # "self-improving" fold into a shared running mean is a pollution channel:
+            # a running mean of noise makes two members converge and swap names).
             # faces.embedding stays as the derived MEAN of the anchors: a display /
-            # legacy-compat cache, not the matching surface.
+            # cache for anchor-less members, not the matching surface.
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS anchors (
                        id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -169,12 +167,10 @@ class Gallery:
 
     def _migrate_clear_self_rejections(self) -> None:
         """One-time repair: a promoted cluster must never list its OWN member in its
-        rejected set. That contradiction ("this IS David" + "David said not-me") was
-        minted by the old loop — the auditor's statistical detach stamped the member
-        as rejected, then the human re-promoted without clearing it (measured
-        2026-07-08: 24 rows). A promote is the newer, authoritative human statement,
-        so the rejection loses. Idempotent (guarded by a kv marker; promote_guest now
-        clears on every confirm, so no new contradictions can form)."""
+        rejected set ("this IS David" + "David said not-me" is a contradiction).
+        A promote is the newer, authoritative human statement,
+        so the rejection loses. Idempotent (guarded by a kv marker; promote_guest
+        clears on every confirm, so no contradiction can form)."""
         if self.get_kv("promoted_self_reject_cleanup") == "1":
             return
         fixed = 0
@@ -322,7 +318,7 @@ class Gallery:
                thumb: Optional[bytes] = None, source: str = "enroll") -> int:
         """Add one quality-gated sample to the member's ANCHOR SET (the profile is
         the anchors — see _init). The faces-table centroid is recomputed as the plain
-        mean of the anchors, so a member with a legacy (possibly polluted) running-
+        mean of the anchors, so a member with a running-
         mean centroid and no anchors gets their profile RESET to clean ground truth
         on their first gated enroll — that's the point, not an accident. Returns the
         anchor count (= samples)."""
@@ -368,8 +364,8 @@ class Gallery:
         """Permanently archive the face crop + embedding behind an identity decision.
 
         The member/cluster centroids are running means — once an embedding is folded
-        in, its individual contribution is unrecoverable (reinforce folds especially:
-        the per-frame embedding used to be discarded on the spot). This ledger keeps
+        in, its individual contribution is unrecoverable (reinforce folds especially).
+        This ledger keeps
         the raw INGREDIENTS instead: the crop as a plain JPEG on disk (grouped per
         resolved identity, so a human can review a folder of faces), and an index row
         carrying the EXACT embedding — so any member profile can be rebuilt from a
@@ -476,7 +472,7 @@ class Gallery:
                        name: Optional[str] = None, thumb: Optional[bytes] = None) -> int:
         """Re-make the soup: the curated embedding set BECOMES the member's profile —
         it replaces the anchor set (newest-cap kept) and the centroid cache is the
-        plain mean. The old anchors/centroid are discarded entirely: rebuild is the
+        plain mean. The previous anchors/centroid are discarded entirely: rebuild is the
         human saying "exactly these photos are me". name/thumb are kept from the
         existing row unless supplied. Returns the new samples count."""
         if not embs:
@@ -548,7 +544,7 @@ class Gallery:
                        exclude: Optional[set] = None) -> List[Tuple[float, str, Optional[str]]]:
         """Every household member scored against an embedding, best first. Members
         with an anchor set score by top-k anchors (the real matching surface);
-        anchor-less legacy members fall back to their centroid cache."""
+        anchor-less members fall back to their centroid cache."""
         conn = self._db()
         try:
             anchors: dict = {}
@@ -579,8 +575,8 @@ class Gallery:
         """Pairwise member-vs-member confusability — THE smear tripwire. Score =
         the max cross-anchor cosine between the two profiles (the impersonation
         risk: it only takes one confusable anchor pair to start swapping names);
-        anchor-less legacy members contribute their centroid. Distinct people sit
-        ~0.0–0.3; both pollution incidents read 0.45+ for days unwatched."""
+        anchor-less members contribute their centroid. Distinct people sit
+        ~0.0–0.3; a polluted pair reads 0.45+."""
         conn = self._db()
         try:
             vecs: dict = {}
@@ -601,15 +597,15 @@ class Gallery:
 
     def audit_promotions(self, detach_below: float) -> dict:
         """Re-score AUTO-promotions (autoheal) against the member's CURRENT profile
-        (anchors) and detach the ones that no longer cohere — back to the review queue
+        (anchors) and detach the ones that do not cohere — back to the review queue
         WITHOUT a reject mark (a low score is not a human "not me", so the card can be
         suggested again once it sharpens). Members without anchors are skipped (no
         ground truth to judge against). Returns {checked, detached:[...]}.
 
-        Human promotions ('yes, it's me' from review; and legacy rows with a NULL
+        Human promotions ('yes, it's me' from review; and rows with a NULL
         source, treated as human) are deliberately NOT auto-detached — silently
         undoing a person's answer and re-queuing the card is a loop they can't win
-        (2026-07-08). A human promotion that drifts is instead neutralised at RESOLVE
+       . A human promotion that drifts is instead neutralised at RESOLVE
         time by the coherence floor (a live face too weak to cohere never speaks for
         the member — see resolve/face_promoted_min_coherence), and the audit trail in
         member_clusters() still surfaces it for a manual detach."""
@@ -663,19 +659,16 @@ class Gallery:
         return (best_uid, best_name, best_s, margin)
 
     def _reinforce_household(self, user_id: str, emb: List[float]) -> bool:
-        """Online learning for LEGACY (anchor-less) members only: fold a confident,
+        """Online learning for anchor-less members only: fold a confident,
         unambiguous live embedding into the centroid via capped running-mean. A member
         with an anchor set never reinforces — anchors are immutable ground truth, and
-        every runtime fold into a shared mean was a measured pollution channel (the
-        2026-07-07 lesson); their centroid row is a derived cache the next enroll
+        every runtime fold into a shared mean is a pollution channel; their centroid row is a derived cache the next enroll
         recomputes, so drifting it would be both risky and pointless. The smear
         freeze covers this fold too — "every silent fold" means every one.
 
         Returns True iff a fold actually happened, so the caller records the ledger's
-        `reinforced` flag honestly — for an anchored member (the normal case now) this
-        is a no-op and the flag must read False (2026-07-08: the flag was being set
-        from the caller's INTENT before this no-op, mislabelling folds that never
-        occurred)."""
+        `reinforced` flag honestly — for an anchored member (the normal case) this
+        is a no-op and the flag must read False."""
         if self.folds_frozen:
             return False
         emb = _normalise(emb)
@@ -768,7 +761,7 @@ class Gallery:
                     if thumb:
                         # Backfill a missing thumb — and REPLACE a bad one: if the
                         # stored crop has no locatable face (thumb_box '[]', or NULL =
-                        # unknown legacy quality) and this sighting's crop is
+                        # unknown quality) and this sighting's crop is
                         # face-located, the new crop wins. Bad "who is this?" photos
                         # heal themselves the next time the person walks by.
                         conn.execute(
@@ -897,7 +890,7 @@ class Gallery:
                 return row[0]
             if not label_id.startswith("guest:"):
                 # Member without an enroll portrait: lend the face from their most
-                # recently seen promoted cluster (promotion no longer copies thumbs
+                # recently seen promoted cluster (promotion does not copy thumbs
                 # into the profile — the cluster keeps owning its crop).
                 row = conn.execute(
                     """SELECT thumb FROM guests WHERE promoted_user_id=? AND thumb IS NOT NULL
@@ -912,25 +905,20 @@ class Gallery:
         """Promote a guest cluster into a household member — a ROUTING decision only:
         the cluster is tagged promoted (it stops surfacing for review, and resolve
         answers as that member on a cluster match), but it NEVER folds into the
-        member's face profile. It used to (via enroll's running mean, full weight,
-        no gate) — and that was the pollution engine of 2026-07-07: ~110 mostly
-        single-sighting clusters auto-healed in a day, each dumping a junk embedding
-        into a member centroid until two members read cos 0.702 apart and swapped
-        names. The member's profile is built from enrollment anchors alone; a
+        member's face profile (folding would dump junk embeddings into a member
+        centroid until two members read alike and swap names). The member's profile is built from enrollment anchors alone; a
         promoted cluster contributes recognition coverage (far/angled cameras) from
         its OWN centroid. The faces table is never written here at all — a member
         with no enroll portrait borrows a promoted cluster's crop at read time
-        (get_thumb), so `carry_thumb` no longer copies anything (kept for caller
-        compatibility).
+        (get_thumb), so `carry_thumb` copies nothing.
 
         `promoted_by` records the source: 'human' (a deliberate review-flow confirm —
         sticky, the auditor never auto-reverts it) or 'auto' (autoheal). A human
         confirm also CLEARS this member from the cluster's rejected set: a "yes, it's
         me" is the newer, authoritative statement and must win over any earlier
         auditor-stamped or reviewer "not-me" — otherwise the cluster is left both
-        promoted-to and rejected-by the same member (the self-contradiction the
-        2026-07-08 loop minted)."""
-        del carry_thumb  # thumb lending moved to get_thumb (read time)
+        promoted-to and rejected-by the same member."""
+        del carry_thumb  # thumb lending happens in get_thumb (read time)
         with _lock:
             conn = self._db()
             try:
@@ -970,8 +958,8 @@ class Gallery:
             emb = json.loads(blob)
             score = self._member_score_one(user_id, emb)
             score = round(score, 3) if score is not None else None
-            # Which face the thumb is about (legacy full-person crops hold several) —
-            # located up front on capture, or lazily here for old thumbs; so the
+            # Which face the thumb is about (a full-person crop can hold several) —
+            # located up front on capture, or lazily here when the box is NULL; so the
             # full-image viewer can ring exactly this cluster's face.
             face_box, no_face = self._face_box_for(gid, thumb, box_raw, emb)
             out.append({
@@ -987,8 +975,8 @@ class Gallery:
     def detach_cluster(self, guest_id: str, reject: bool = True) -> Optional[str]:
         """"This one wasn't me." Reverse a promote/auto-heal of a HOUSEHOLD member:
         clear the promotion + name so the cluster re-enters the review queue.
-        Nothing to un-merge anymore: promotions stopped folding into the member
-        centroid (see promote_guest) — the member profile was never touched.
+        Nothing to un-merge: promotions do not fold into the member
+        centroid (see promote_guest) — the member profile is untouched.
         Returns the member id it was detached from, or None if the cluster isn't a
         member promotion (missing, or merged into a NAMED guest — handled elsewhere).
 
@@ -996,8 +984,8 @@ class Gallery:
         (never suggested / auto-healed back). A HUMAN "not me" (default) is a real
         rejection and should stick. The scheduled auditor's statistical detach passes
         `reject=False`: a low coherence score is not a person saying "that isn't me",
-        and marking it as one both mislabels the reject set AND (pre-2026-07-08)
-        suppressed the suggest tier so the re-queued card came back unanswerable."""
+        and marking it as one would mislabel the reject set and suppress the suggest
+        tier, so the re-queued card would come back unanswerable."""
         with _lock:
             conn = self._db()
             try:
@@ -1112,9 +1100,8 @@ class Gallery:
     def _heal_eligible(self, guest_id: str) -> bool:
         """Maturity gate for SILENT auto-folds (the human review flow is never gated —
         a deliberate answer beats maturity): enough sightings, spread over enough
-        wall-clock time, and internally coherent. Never promote a single frame —
-        2026-07-07: ~110 mostly single-sighting clusters were auto-promoted in 24h,
-        each one junk embedding wearing a member's name from then on."""
+        wall-clock time, and internally coherent. Never promote a single frame:
+        a single-sighting cluster is a junk embedding that would wear a member's name."""
         conn = self._db()
         try:
             row = conn.execute(
@@ -1231,8 +1218,8 @@ class Gallery:
             # nothing). There's nothing a human can identify, and it isn't a recurring
             # person worth holding for review; if they come back it clusters (sightings
             # ≥2), its thumb self-heals on the next face-located sighting, and it
-            # surfaces then. This is most of the churn the 2026-07-08 audit flagged
-            # (blurry/cut-off captures the household kept being asked "who is this?").
+            # surfaces then (blurry/cut-off captures are the bulk of unanswerable
+            # "who is this?" cards).
             if no_face and sightings <= 1:
                 continue
             queue.append({
@@ -1243,7 +1230,7 @@ class Gallery:
                 "has_thumb": thumb is not None,
                 "face_box": face_box,
                 # True = the detector LOOKED at this thumb and found no face at all
-                # (blurry/cut-off legacy crop) — the card can say so honestly instead
+                # (blurry/cut-off crop) — the card can say so honestly instead
                 # of presenting an unanswerable photo. Such thumbs self-replace on
                 # the cluster's next face-located sighting.
                 "no_face": no_face,
@@ -1345,7 +1332,7 @@ class Gallery:
                       box_raw: Optional[str],
                       centroid: List[float]) -> Tuple[Optional[List[float]], bool]:
         """(face_box, no_face) for a cluster's thumb — the face's normalized
-        [x,y,w,h] within it, or None. New captures store it up front; a LEGACY thumb
+        [x,y,w,h] within it, or None. Captures store it up front; a thumb with no box
         (full-person crop, box NULL) is annotated lazily via the injected
         thumb_annotator — the face closest to the cluster centroid is the one the
         card is about — and the result is cached ([] = looked, none found → no_face
@@ -1457,7 +1444,7 @@ class Gallery:
             # margin alone and would stamp the member's name on a stranger. Below the
             # floor we decline the name and answer as an anonymous sighting. The floor
             # sits well under match_threshold so the legit far/angled camera still
-            # resolves (measured 2026-07-08: workhorse cluster ~0.55, far-couch ~0.44;
+            # resolves (measured: workhorse cluster ~0.55, far-couch ~0.44;
             # the noise leak was <0.20).
             incoherent = own is not None and own < self._thr("face_promoted_min_coherence")
             if ambiguous or incoherent:
@@ -1495,7 +1482,7 @@ class Gallery:
                 return Identity(id=hid, name=hname, cls="guest",
                                 confidence=min(0.6, 0.3 + 0.05 * sightings))
         # A guest's confidence is modest by design — it's "we've seen this person
-        # before", not "this is verified David". The agent stays polite/cautious.
+        # before", not "this is verified David". A consumer stays polite/cautious.
         self._capture("cluster", emb, thumb, thumb_box, resolved_id=gid,
                       cluster_id=gid, score=cscore)
         return Identity(id=gid, name=gname, cls="guest",

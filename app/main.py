@@ -2,7 +2,8 @@
 
 Run: `uvicorn app.main:app --host 0.0.0.0 --port 8130` (see homehub-vision.service).
 Behind nginx at `/vision/` (see ../nginx). The dashboard hits the stream + occupancy
-+ enrollment + guest routes; the agent reads /occupancy + /who_is_here + /history/*.
++ enrollment + guest routes; the reader and the listen service read /occupancy +
+/who_is_here + /history/* + /room/<zone>/look.
 
 Ships runnable with VISION_BACKEND=null / VISION_FACE_BACKEND=null (no torch / no
 ROCm): streaming, recording, retention, roster-sync, MQTT producer and all dashboard
@@ -49,7 +50,7 @@ async def lifespan(_app: FastAPI):
     _supervisor.start()
     _janitor = Janitor(index)
     _janitor.start()
-    # Frame-independent occupancy sweep (2026-07-19 ghost fix): leaves/expiries
+    # Frame-independent occupancy sweep: leaves/expiries
     # confirm on time even when no camera is delivering frames.
     _reaper = OccupancyReaper()
     _reaper.start()

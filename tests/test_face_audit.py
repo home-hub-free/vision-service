@@ -1,4 +1,4 @@
-"""Gallery audit + smear alarm — the tripwire both 2026-07 incidents lacked.
+"""Gallery audit + smear alarm — the tripwire on member-vs-member similarity.
 
 run_audit measures member-vs-member confusability (freeze silent folds at the
 alarm bar, self-clear when healthy), re-scores member promotions against anchors
@@ -63,7 +63,7 @@ def test_smear_alarm_freezes_folds_and_self_clears():
     probe = _mix(1.0, 3.0, 0.95)
     assert g.resolve(probe).cls == "guest"
     assert g.review_queue()["healed"] == []
-    # ... and legacy (anchor-less) reinforcement is frozen too — every silent fold.
+    # ... and anchor-less reinforcement is frozen too — every silent fold.
     import json as _json
     conn = g._db()
     try:
@@ -93,7 +93,7 @@ def test_promotion_audit_detaches_incoherent_auto_promotions_only():
     incoherent AUTO-promotion is detached back to review WITHOUT a reject mark (a low
     score is not a human "not me", so it can be suggested again once it sharpens); an
     incoherent HUMAN confirm is left attached — silently re-queuing a person's answer
-    was the 2026-07-08 loop; the resolve-time coherence floor neutralises it instead."""
+    is a loop they cannot win; the resolve-time coherence floor neutralises it instead."""
     _defaults()
     g = _g()
     g.enroll("u1", "David", _vec(1.0))

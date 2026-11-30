@@ -21,7 +21,7 @@ occupancy. Keeping the reader free of inference keeps the camera streaming.
 Two FPS budgets keep the GPU honest (§11.1): every frame is relayed for the live view
 (cheap), but the perception pipeline runs at `detect_fps`, and face-embed is gated on
 NEW/unmatched tracks — we embed a face once per person, not per frame (ByteTrack ids
-make that possible). The agent never sees frames; only the digested edges leave here.
+make that possible). Frames never leave the box; only the digested edges leave here.
 """
 from __future__ import annotations
 
@@ -314,7 +314,7 @@ class CameraWorker(threading.Thread):
     def _run_pipeline(self, jpeg: bytes, now: float) -> None:
         frame = decode_jpeg(jpeg)
         if frame is None:
-            return  # null build (no cv2): presence-less M0 relay/record only
+            return  # null build (no cv2): presence-less relay/record only
         tracks = self.detector.detect_and_track(frame)
         if tracks:
             self._last_person_ts = now  # presence-gate self-hold: vision sees someone here
@@ -434,7 +434,7 @@ class CameraWorker(threading.Thread):
             ingest.publish_edge(edge, count)
             index.record_event(edge)
         # On any salient change, push the per-zone occupancy+identity digest to the hub so it
-        # FUSES it into the `rooms` world-model the agent reads (§3.1). Edges already debounce —
+        # FUSES it into the `rooms` world-model the reader reads. Edges debounce —
         # so this fires once per arrival/leave, not per frame. Best-effort; never throws.
         # T0 (§2): while the zone stays occupied with no edges, a heartbeat re-push keeps the
         # hub's dwell/activity fresh (and its vision TTL alive) — still never per-frame.
@@ -577,7 +577,7 @@ class CameraWorker(threading.Thread):
                 packed = face_crop_jpeg(frame, fbox, max_dim=cfg.capture_crop_px)
                 if packed is not None:
                     thumb, thumb_box = packed
-        else:  # engines without the face-box API — old person-crop behavior
+        else:  # engines without the face-box API — person-crop behavior
             emb = self.face.embed(frame, bbox)
         return emb, thumb, thumb_box, face_px
 

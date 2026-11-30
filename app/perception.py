@@ -4,9 +4,9 @@ This is where most of CAMERA_VISION_PLAN §11's "things to figure out" live, so 
 module is built as a clean SEAM with a runnable null default:
 
   * `Detector.detect_and_track(frame) -> [DetectedTrack]` — YOLO person + ByteTrack
-    (§4.2). NullDetector returns [] → the service still streams/records (M0).
+    (§4.2). NullDetector returns [] → the service still streams/records.
   * `FaceEngine.embed(frame, bbox) -> [float] | None` — SCRFD detect + ArcFace embed
-    inside a person box (§4.2). NullFaceEngine returns None → presence without ID (M1).
+    inside a person box (§4.2). NullFaceEngine returns None → presence without ID.
 
 The real backend (`VISION_BACKEND=ultralytics`, `VISION_FACE_BACKEND=insightface`) is
 import-guarded and LAZY: if the heavy deps or ROCm aren't there it logs and falls back
@@ -141,7 +141,7 @@ def thumbnail_jpeg(jpeg: bytes, max_dim: int = 220) -> bytes:
     return encode_jpeg(_resize_max(frame, max_dim)) or jpeg
 
 
-# Overlay palette (BGR) — the dashboard's "Tablero" tokens (_tokens.scss), so the
+# Overlay palette (BGR) — the dashboard's tokens (_tokens.scss), so the
 # annotated view reads as part of the same UI: ink plates, bone text, one calm
 # accent per identity tier. State is a flat fill + an indicator dot, never a glow.
 _INK = (12, 17, 23)       # #17110c — label plate / keyline under-stroke
@@ -216,7 +216,7 @@ def _label_chip(cv2, frame, bbox: BBox, name: str, color, s: float) -> None:
 
 
 def draw_overlay(frame, tracks: List[DetectedTrack], labels: dict) -> bytes:
-    """Annotate a frame with the Tablero identity overlay → JPEG bytes for the
+    """Annotate a frame with the identity overlay → JPEG bytes for the
     dashboard's annotated view (§6): a keyline + corner brackets around each person
     and an ink label chip that stays readable over any scene. Accent = identity
     tier (sage member / stone-blue guest / muted unresolved). `labels[track_id]` is
@@ -482,7 +482,7 @@ def face_sharpness(frame, bbox: BBox) -> Optional[float]:
 def face_quality_reason(face, frame, *, enroll: bool = False) -> Optional[str]:
     """Why this detected face must ABSTAIN from identity decisions (None = fit).
     ArcFace embeddings of low-confidence / turned-away / blurry faces are noise —
-    measured live 2026-07-07: a member's own enroll burst self-agreed at cos ~0.2,
+    measured live: a member's own enroll burst self-agreed at cos ~0.2,
     and noise-mean centroids made two members swap names. Size is deliberately NOT
     checked here for the live path (the camera applies `face_min_px` after its
     high-res rescue); the enroll path checks size in `assess_enroll` (no rescue).
@@ -605,7 +605,7 @@ class _InsightFaceEngine:
         Enrollment is ground truth so the STRICT gate applies, and the reason is
         actionable (the guided flow shows it verbatim): exactly one face of real
         size — a second comparable face means we can't know whose profile this
-        feeds (the 2026-07-06 ledger shows three people's enrolls interleaving
+        feeds (several people's enrolls can interleave
         within the same minute); then size / confidence / pose / sharpness."""
         faces = self._app.get(frame)
         if not faces:

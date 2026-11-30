@@ -14,7 +14,7 @@ schedule and acts:
   review queue (no reject mark — a low score is not a human "not me", so the card can
   be suggested again once it sharpens). HUMAN "yes, it's me" confirms are never
   auto-detached: silently undoing a person's answer and re-queuing the card was a
-  loop they could not win (2026-07-08). A drifted human promotion is neutralised at
+  loop they could not win. A drifted human promotion is neutralised at
   resolve time by the coherence floor instead (it stops speaking for the member).
 * CHURN — fresh clusters per 24h. A 3-person household creating 150/day means
   embeddings match nobody reliably (the mush signal that precedes pollution).

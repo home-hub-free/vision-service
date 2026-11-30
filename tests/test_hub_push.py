@@ -27,7 +27,7 @@ def test_payload_keeps_only_resolved_identity_fields_never_embeddings():
     assert body["zone"] == "sala"
     assert body["count"] == 2
     assert body["occupied"] is True
-    # Exactly the agent-facing fields — no track/since/embedding leakage.
+    # Exactly the hub-facing fields — no track/since/embedding leakage.
     assert set(body["people"][0].keys()) == {"id", "name", "class", "confidence"}
     assert body["people"][0] == {"id": "u1", "name": "Juan", "class": "household", "confidence": 0.82}
     # Unknown rides along, counted but unnamed.

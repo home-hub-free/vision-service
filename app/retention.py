@@ -121,8 +121,7 @@ class Janitor(threading.Thread):
 
     def _sync_footage(self) -> None:
         """Keep the per-file segment index fresh between dashboard visits (the
-        /recordings routes also sync on demand — this just bounds the drift and
-        heals the legacy directory-shaped rows without waiting for a visit)."""
+        /recordings routes also sync on demand — this just bounds the drift)."""
         from .footage import sync_camera  # late import — retention stays light for tests
         from .state import workers
 

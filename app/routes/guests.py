@@ -46,7 +46,7 @@ def people_review():
     """The review queue for the dashboard's "Is this you?" card stack. Every
     unpromoted, unnamed cluster bucketed by confidence tier — `suggest` cards carry
     the member the system thinks it is; `unknown` cards go to everyone. Clusters that
-    now clear the autoheal threshold are merged into their member as a side effect
+    clear the autoheal threshold are merged into their member as a side effect
     and reported under `healed` (never shown as cards)."""
     result = gallery.review_queue()
     for card in result["queue"]:

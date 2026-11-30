@@ -1,10 +1,10 @@
 """Recorder close semantics — stop must mean STOPPED (privacy depends on it).
 
-Found live 2026-07-06: `_close()` only signalled ffmpeg (terminate) and never
+Found live: `_close()` only signalled ffmpeg (terminate) and never
 wait()ed — every closed encoder lingered as a zombie, and a hung ffmpeg would
 have kept recording after a privacy toggle claimed it stopped.
 
-And the mirror bug, found live 2026-07-08: a passthrough (codec-copy) ffmpeg that
+And the mirror bug, found live: a passthrough (codec-copy) ffmpeg that
 DIED was never noticed — stderr went to DEVNULL and nothing polled it, so the
 entrance camera recorded nothing for 4 days. tick() now supervises it.
 """

@@ -1,4 +1,4 @@
-"""The two-people-in-one-room identity swap (debugged 2026-07-06).
+"""The two-people-in-one-room identity swap.
 
 Three compounding mechanisms, one test file:
   1. face→track assignment: "largest face inside my (overlapping) person box" embeds
@@ -26,7 +26,7 @@ def _track(tid, box):
 # ── 1. exclusive face→track assignment ────────────────────────────────────────
 def test_face_goes_to_tightest_containing_track_not_largest_in_box():
     """Ana stands in front of David: David's (bigger, overlapping) box contains BOTH
-    faces and Ana's is larger — the old rule embedded Ana's face for David's track.
+    faces and Ana's is larger — a largest-face rule would embed Ana's face for David's track.
     Containment assignment gives each face to its own (tightest) track."""
     david = _track("d", (0, 0, 400, 600))       # big box, overlaps Ana's
     ana = _track("a", (150, 100, 350, 500))     # tighter box inside David's

@@ -92,7 +92,7 @@ def test_reinforced_flag_reflects_actual_fold_not_intent():
     anchored member never reinforces (anchors are immutable ground truth), so a
     confident match that CLEARS the reinforce gate must still archive reinforced=False
     — the flag was previously set from the caller's intent, mislabelling folds that
-    never happened (2026-07-08)."""
+    never happened."""
     cfg.captures_enabled = True
     cfg.face_match_threshold = 0.5
     cfg.face_match_margin = 0.05

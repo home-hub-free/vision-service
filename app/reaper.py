@@ -1,11 +1,10 @@
-"""Occupancy reaper — the frame-independent ledger heartbeat (2026-07-19 ghost fix).
+"""Occupancy reaper — the frame-independent ledger heartbeat.
 
 The OccupancyTracker's sweep (leave confirmation, assumed-entry expiry, room_empty
-derivation) used to run ONLY inside `update()`, i.e. only when some camera delivered
-a frame. A stalled reader, an offline camera, privacy mode or a wedged perception
-loop therefore froze every pending-left ghost in `/occupancy` — and in the hub's
-fused `/state.rooms` — indefinitely (observed live: ~109 immortal ghosts in sala,
-guest dwells past 53h).
+derivation) runs inside `update()` only when some camera delivers a frame. Without
+this thread a stalled reader, an offline camera, privacy mode or a wedged perception
+loop would freeze every pending-left ghost in `/occupancy` — and in the hub's
+fused `/state.rooms` — indefinitely.
 
 This thread calls `tracker.reap()` on a short period and gives any resulting edges
 the EXACT same treatment the camera worker gives edges from `update()` (camera.py):

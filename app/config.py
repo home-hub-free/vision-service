@@ -1,15 +1,13 @@
 """vision-service configuration — all env-driven, with decision-stub defaults.
 
-Every value here that corresponds to an open call in CAMERA_VISION_PLAN §11 is a
-**config knob with a safe default**, so the service runs end-to-end today and the
-human decision becomes "flip an env var", not "write code". See ../DECISIONS.md for
-the running list and where each plugs in.
+Every human decision is a **config knob with a safe default**, so a decision is
+"flip an env var", not "write code". See ../DECISIONS.md for the list and where
+each plugs in.
 
 The service ships runnable with the NULL perception backends (no torch / no ROCm),
 exactly like the speaker-service's `stub` backend: the streaming, recording,
 retention, roster-sync, MQTT-producer and dashboard plumbing all work; identity
-lights up when a real backend is installed and selected. That makes M0 (solid
-stream + view) shippable with zero ML dependencies.
+lights up when a real backend is installed and selected.
 """
 from __future__ import annotations
 
@@ -98,7 +96,7 @@ class Config:
     # activates when the capability probe says the camera actually emits events.
     onvif_events_enabled: bool = field(default_factory=lambda: _b("VISION_ONVIF_EVENTS_ENABLED", True))
     # 5s, not 10: the MC200 kills PullMessages sockets held ~10s+ on an idle scene
-    # (verified live 2026-07-03 — 10s pulls churned the subscription every ~21s;
+    # (verified live — 10s pulls churned the subscription every ~21s;
     # 3–5s pulls answer cleanly with an empty response).
     onvif_pull_timeout_s: float = field(default_factory=lambda: _f("VISION_ONVIF_PULL_TIMEOUT_S", 5.0))
     # Opt-in GPU/CPU saver: run the heavy perception pipeline only while the camera's
@@ -109,17 +107,17 @@ class Config:
     # WAN-blocked cameras can't NTP → push the box clock daily (plan §6). 0 disables.
     onvif_time_sync_h: float = field(default_factory=lambda: _f("VISION_ONVIF_TIME_SYNC_H", 24.0))
 
-    # ── hub room-digest push (PERCEPTION_TO_AGENT_PLAN §3.1 — the agent-facing fusion) ─
-    # Besides the MQTT producer (above, which feeds memory + the agent WAKE lane), we PUSH a
+    # ── hub room-digest push (the hub fuses it into GET /state `rooms`) ──────────
+    # Besides the MQTT producer (above, which feeds memory), we PUSH a
     # small per-zone occupancy+identity digest straight to the hub on every salient change, so
-    # the hub can FUSE it (with ambient mic + PIR) into the `rooms` world-model the agent reads
+    # the hub can FUSE it (with ambient mic + PIR) into the `rooms` world-model the reader reads
     # on GET /state. Best-effort like ingestion: POST /perception, fire-and-forget, never throws
     # into perception, a no-op when the hub is down. Only resolved {id,name,class,confidence}
     # crosses — NEVER an embedding (biometrics stay on the box). Default ON; flip off to isolate.
     hub_push_enabled: bool = field(default_factory=lambda: _b("VISION_HUB_PUSH_ENABLED", True))
 
     # ── perception backends (§4.2, §11.1/§11.2 — the GPU/ROCm decisions) ─────
-    # person/track: "null" (no detection — M0) | "ultralytics" (YOLO+ByteTrack).
+    # person/track: "null" (no detection) | "ultralytics" (YOLO+ByteTrack).
     # face: "null" (no ID) | "insightface" (SCRFD detect + ArcFace embed).
     # DECISION (§11.2): onnxruntime-ROCm vs torch-ROCm runtime — selected inside the
     # backend module; default install runs CPU/null so nothing is blocked on ROCm.
@@ -146,13 +144,13 @@ class Config:
     # the high-res upgrade pass — a small substream face still triggers the main-stream
     # re-embed (which usually lifts it past the floor); only what is STILL small after
     # that abstains. ArcFace works at 112×112: below ~70 source pixels the embedding is
-    # measurably noise (2026-07-07: noise embeddings averaged into member centroids made
-    # two members read cos 0.702 apart and swap names).
+    # measurably noise, and noise averaged into a profile makes two members read alike
+    # and swap names.
     face_det_size: int = field(default_factory=lambda: _i("VISION_FACE_DET_SIZE", 1024))
     face_det_thresh: float = field(default_factory=lambda: _f("VISION_FACE_DET_THRESH", 0.4))
     face_min_px: int = field(default_factory=lambda: _i("VISION_FACE_MIN_PX", 72))
 
-    # ── identity-grade quality gate (the 2026-07-07 pollution lesson) ─────────
+    # ── identity-grade quality gate ───────────────────────────────────────────
     # Embeddings of blurry / turned-away / low-confidence faces are noise: measured on
     # the live capture ledger, one person's own enroll burst agreed with itself at only
     # cos ~0.2, and averaging hundreds of such vectors converged two members' centroids
@@ -182,7 +180,7 @@ class Config:
     # offers to discard the ones no human could identify either — no detectable
     # face, too small, too blurry, turned away, low detector confidence. A cluster
     # seen at least this many times is a recurring person and is always kept (its
-    # thumb self-heals on the next face-located sighting). Measured 2026-10-17 on a
+    # thumb self-heals on the next face-located sighting). Measured on a
     # 797-card backlog: 300 no-face + 227 gate failures, 11 recurring clusters.
     face_triage_keep_sightings: int = field(default_factory=lambda: _i("VISION_FACE_TRIAGE_KEEP_SIGHTINGS", 3))
     # A member's profile is their ANCHOR SET: individually-stored, immutable enroll
@@ -234,9 +232,9 @@ class Config:
     # OpenAI-compatible llama-server with image input: the live house model (:8083, Gemma + its vision file).
     room_read_url: str = field(default_factory=lambda: os.getenv("VISION_ROOM_READ_URL", ""))
     # Background looks per occupied room, every N seconds. 0 = none: looks happen only on demand
-    # (GET /room/{zone}/look), the default since 2026-11-29.
+    # (GET /room/{zone}/look), the default.
     room_read_interval_s: float = field(default_factory=lambda: _f("VISION_ROOM_READ_INTERVAL_S", 0.0))
-    # A look older than this is no longer the room's state.
+    # A look older than this is not the room's state.
     room_read_stale_s: float = field(default_factory=lambda: _f("VISION_ROOM_READ_STALE_S", 120.0))
     room_read_keep_days: float = field(default_factory=lambda: _f("VISION_ROOM_READ_KEEP_DAYS", 30.0))
 
@@ -262,11 +260,11 @@ class Config:
     enter_frames: int = field(default_factory=lambda: _i("VISION_ENTER_FRAMES", 3))   # consecutive hits → present
     leave_grace_s: float = field(default_factory=lambda: _f("VISION_LEAVE_GRACE_S", 6.0))  # gone this long → track expires
     rewake_cooldown_s: float = field(default_factory=lambda: _f("VISION_REWAKE_COOLDOWN_S", 30.0))  # re-arm window
-    # Identity-level hysteresis (the presence LEDGER — see occupancy.py). Measured
-    # 2026-07-06: detector dropouts on seated people re-formed tracks 30–170s later,
-    # emitting ~700 false enter/leave edges in 6h. `leave_confirm_s`: a vanished
+    # Identity-level hysteresis (the presence LEDGER — see occupancy.py). Detector
+    # dropouts on seated people re-form tracks 30–170s later, which without the ledger
+    # emits false enter/leave edges. `leave_confirm_s`: a vanished
     # person goes pending-left silently and person_left only emits after this much
-    # continuous absence (a return inside the window heals with ZERO edges; 0 = old
+    # continuous absence (a return inside the window heals with ZERO edges; 0 =
     # per-track behaviour). `identify_settle_s`: a NEW unresolved (unknown) presence
     # holds its entered edge this long so the face can resolve first — a flap-heal or
     # a short-lived detection blip then never wakes anyone (0 = announce instantly).
@@ -284,7 +282,7 @@ class Config:
     # verified for free when a face reads again on that track. Overlap voids assumptions
     # (the false-ID case); the mmWave/PIR sensor — not vision — owns whether the room is
     # still occupied. `assume_identity` is the kill switch (gates BOTH adoption and the
-    # sensor-hold); off = today's 120s-ghost-then-left behaviour, verbatim.
+    # sensor-hold); off = the 120s-ghost-then-left behaviour.
     assume_identity: bool = field(default_factory=lambda: _b("VISION_ASSUME_IDENTITY", True))
     # Position gate for adoption: the new track's bbox must overlap the ghost's last
     # remembered bbox at IoU ≥ assume_min_iou, OR its center must sit within
@@ -317,16 +315,15 @@ class Config:
     # treated as None (no corroboration → the sensorless 120s behaviour). The worker
     # injects zone_presence.occupied(zone), which is itself already staleness-gated.
     zone_sensor_stale_s: float = field(default_factory=lambda: _f("VISION_ZONE_SENSOR_STALE_S", 30.0))
-    # Frame-independent occupancy reaper period (2026-07-19 ghost fix): the ledger's
-    # sweep used to run only when a camera delivered a frame, so an idle pipeline froze
-    # ghosts in /occupancy forever. A dedicated thread (app/reaper.py) now calls
-    # tracker.reap() this often — pure in-memory, cheap; keep it well under
+    # Frame-independent occupancy reaper period: an idle pipeline delivers no frames, so
+    # a dedicated thread (app/reaper.py) calls tracker.reap() this often — otherwise
+    # ghosts would stay in /occupancy — pure in-memory, cheap; keep it well under
     # leave_confirm_s so expiries land on time. 0 disables (frame-driven only).
     occupancy_reap_s: float = field(default_factory=lambda: _f("VISION_OCCUPANCY_REAP_S", 15.0))
 
     # ── recording (§9) ───────────────────────────────────────────────────────
     # mode: "off" | "continuous" | "gated" | "hybrid" (§9.2; hybrid is the rec default).
-    # encoder: "libx264" (CPU, today's recipe) | "vaapi"/"amf" (GPU — DECISION §9.1/§11.4).
+    # encoder: "libx264" (CPU, the default) | "vaapi"/"amf" (GPU — DECISION §9.1/§11.4).
     rec_mode_default: str = field(default_factory=lambda: os.getenv("VISION_REC_MODE", "hybrid"))
     rec_encoder: str = field(default_factory=lambda: os.getenv("VISION_REC_ENCODER", "libx264"))
     rec_dir: str = field(default_factory=lambda: os.getenv("VISION_REC_DIR", os.path.join(DATA, "recordings")))
@@ -366,7 +363,7 @@ class Config:
     # Near-zero continuous cost: fires only on new/re-verified tracks, rate-limited per
     # camera, and only cameras with a dual-stream main (`record_url`) participate.
     # Source order: declared snapshot URL → ONVIF GetSnapshotUri (probed once; the
-    # C110 faults on it — verified 2026-07-06) → one-frame RTSP grab of the main
+    # C110 faults on it — verified) → one-frame RTSP grab of the main
     # stream. Repeated failures (e.g. the camera caps concurrent RTSP sessions) mark
     # the sampler degraded: substream embeddings pass through unchanged and retries
     # slow to 10× the interval, so a broken source can never starve recognition.
@@ -406,8 +403,8 @@ class Config:
     face_autoheal_margin: float = field(default_factory=lambda: _f("VISION_FACE_AUTOHEAL_MARGIN", 0.08))
     face_suggest_threshold: float = field(default_factory=lambda: _f("VISION_FACE_SUGGEST_THRESHOLD", 0.2))
     # Autoheal MATURITY: a cluster must earn the right to be silently folded into an
-    # identity — never promote a single frame (2026-07-07: ~110 mostly single-sighting
-    # clusters auto-promoted in 24h, each a junk embedding wearing a member's name).
+    # identity — never promote a single frame (a single-sighting cluster is
+    # a junk embedding that would wear a member's name).
     # A cluster is eligible only when it has enough sightings, spread over enough
     # wall-clock time (a 20-frame burst of one bad angle is still one look), and its
     # recorded captures agree with its own centroid (internal coherence — a cluster
@@ -422,7 +419,7 @@ class Config:
     # ("this cluster is David"), but a promoted cluster's centroid can drift as it
     # absorbs new sightings, and a junk-embedding cluster the human confirmed from a
     # blurry card carries no real identity signal — without this floor either one
-    # stamps the member's name on WHOEVER walks past (measured 2026-07-08: 11% of
+    # stamps the member's name on WHOEVER walks past (measured: 11% of
     # promoted-path hits were noise faces scoring <0.20 vs the member's anchors). Below
     # the floor we answer as an anonymous sighting instead. Set at the auditor's
     # detach bar: a live face too weak to keep the promotion is too weak to speak for
@@ -431,15 +428,14 @@ class Config:
     face_promoted_min_coherence: float = field(default_factory=lambda: _f("VISION_FACE_PROMOTED_MIN_COHERENCE", 0.30))
 
     # ── gallery audit + smear alarm (app/face_audit.py — the tripwire) ────────
-    # Both pollution incidents (2026-07-06 cos 0.459, 2026-07-07 cos 0.702) were
-    # visible for DAYS in one number nobody was watching: how similar two members'
-    # profiles read. The auditor recomputes it on a schedule; at/above the alarm bar
+    # Profile pollution shows in one number: how similar two members' profiles read
+    # (two different people sit at cos ~0.0–0.25). The auditor recomputes it on a schedule; at/above the alarm bar
     # it FREEZES every silent fold (autoheal live + read paths) and logs loudly —
     # distinct people sit ~0.0–0.3 apart, so 0.45 means cross-contamination, and
     # folding more would only deepen it. The freeze self-clears when a later audit
     # measures healthy again (post cleanup/re-enroll). The auditor also re-scores
     # every member promotion against the member's ANCHORS and detaches clusters that
-    # no longer cohere (back to the review queue, re-heal blocked), and reports
+    # do not cohere (back to the review queue, re-heal blocked), and reports
     # 24h cluster churn (a 3-person house creating 150 clusters/day = mush signal).
     face_audit_interval_s: float = field(default_factory=lambda: _f("VISION_FACE_AUDIT_INTERVAL_S", 21600.0))
     face_smear_alarm_cos: float = field(default_factory=lambda: _f("VISION_FACE_SMEAR_ALARM_COS", 0.45))

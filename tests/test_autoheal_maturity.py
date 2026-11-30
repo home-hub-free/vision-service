@@ -1,8 +1,7 @@
 """Autoheal maturity — silent folds must be earned; never promote a single frame.
 
-2026-07-07: ~110 mostly single-sighting clusters were auto-promoted into members in
-24h — one junk frame scoring 0.62 against a noise-mean centroid became "david" for
-good. A cluster is now eligible for SILENT healing only when it has enough
+One junk frame scoring against a noise-mean centroid must never become "david".
+A cluster is eligible for SILENT healing only when it has enough
 sightings, spread over enough wall-clock time, and its recorded captures agree with
 its own centroid. The human review flow stays ungated — a deliberate "yes, that's
 me" beats maturity.

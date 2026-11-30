@@ -57,9 +57,8 @@ def test_promoted_cluster_match_answers_as_household_member():
     """The david-as-guest bug: a live embedding that FAILS the strict household gate
     (far/angled camera) but still matches a PROMOTED cluster must answer as the member
     (cls household, their id), not as a guest. The member's face PROFILE stays
-    untouched — promotion is routing, never a fold (the 2026-07-07 pollution lesson:
-    folding cluster centroids into members at enroll weight is how two members'
-    centroids converged and swapped)."""
+    untouched — promotion is routing, never a fold (folding cluster centroids into
+    members at enroll weight makes two members' centroids converge and swap)."""
     cfg.face_match_threshold = 0.99   # household gate the drifted vector can't clear
     cfg.guest_cluster_threshold = 0.9
     cfg.face_reinforce = True
@@ -72,7 +71,7 @@ def test_promoted_cluster_match_answers_as_household_member():
     drifted[4] = 0.33  # cosine ~0.95 to v: fails 0.99 household gate, clears 0.9 cluster
     ident = g.resolve(drifted)
     assert ident.cls == "household" and ident.id == "u9" and ident.name == "Sam"
-    assert ident.confidence >= 0.6  # passes the agent's naming gate
+    assert ident.confidence >= 0.6  # passes the naming gate
     # promotion created NO face profile — the member is recognized via the cluster only
     assert g._best_household(drifted)[0] is None
 
@@ -127,10 +126,10 @@ def test_promoted_guest_drops_from_people_and_carries_face():
 
 
 def test_anchored_member_profile_is_immutable_at_runtime():
-    """The 2026-07-07 invariant: an enrolled member's profile is their anchor set,
+    """The invariant: an enrolled member's profile is their anchor set,
     and NOTHING that happens at runtime mutates it — a confident match answers as
-    them but folds nothing (every runtime fold into a shared mean was a measured
-    pollution channel). Legacy anchor-less members (pre-anchor DBs) keep the old
+    them but folds nothing (every runtime fold into a shared mean is a
+    pollution channel). Anchor-less members keep the
     capped-running-mean reinforcement until their first gated enroll resets them."""
     cfg.face_match_threshold = 0.3
     cfg.face_reinforce = True
@@ -583,14 +582,14 @@ def test_recheck_is_margin_gated_and_side_effect_free():
     assert {p["user_id"]: p["samples"] for p in g.profiles()} == before
 
 
-# ── 2026-07-08 review-health fixes ───────────────────────────────────────────
+# ── review-loop health ───────────────────────────────────────────────────────
 
 def test_promoted_cluster_below_coherence_floor_answers_anonymous():
     """A promoted cluster only SPEAKS for its member when the LIVE face still coheres
     with the member's anchors (face_promoted_min_coherence). A junk-embedding cluster
     a human confirmed from a blurry card — or one that has drifted — can beat the
     (also-low) OTHER members on margin alone; without the floor it stamps the member's
-    name on a stranger (the measured 2026-07-08 11%-noise leak). Isolates the floor
+    name on a stranger (the measured 11%-noise leak). Isolates the floor
     from the ambiguity gate: the member clearly beats everyone else, but too weakly."""
     cfg.face_match_threshold = 0.99   # far-camera gate the live face can't clear
     cfg.face_match_margin = 0.05
@@ -612,8 +611,8 @@ def test_promoted_cluster_below_coherence_floor_answers_anonymous():
 
 def test_review_queue_hides_unanswerable_single_blip():
     """A cluster seen exactly once whose only crop has no locatable face is
-    unanswerable and not worth queuing — hidden until it recurs (most of the
-    2026-07-08 churn was such blurry/cut-off 'who is this?' cards)."""
+    unanswerable and not worth queuing — hidden until it recurs (blurry/cut-off
+    'who is this?' cards)."""
     cfg.face_match_threshold = 0.99
     cfg.guest_cluster_threshold = 0.9
     g = _g()
@@ -628,8 +627,8 @@ def test_review_queue_hides_unanswerable_single_blip():
 
 def test_promote_clears_prior_self_rejection():
     """A "yes, it's me" overrides an earlier "not me" for that member — a cluster must
-    never be left both promoted-to and rejected-by the same member (the 2026-07-08
-    self-contradiction that then suppressed the suggest tier)."""
+    never be left both promoted-to and rejected-by the same member (that
+    contradiction suppresses the suggest tier)."""
     import json
     cfg.face_match_threshold = 0.99
     cfg.guest_cluster_threshold = 0.9
@@ -648,8 +647,8 @@ def test_promote_clears_prior_self_rejection():
 
 
 def test_migration_clears_self_rejection_on_existing_rows():
-    """One-time repair of the legacy rows the old loop minted (promoted-to AND
-    rejected-by the same member); runs once on open, kv-guarded, keeps OTHER
+    """One-time repair of rows that are promoted-to AND
+    rejected-by the same member; runs once on open, kv-guarded, keeps OTHER
     rejections."""
     import json
     d = tempfile.mkdtemp()
@@ -658,7 +657,7 @@ def test_migration_clears_self_rejection_on_existing_rows():
     cfg.guest_cluster_threshold = 0.9
     g = _g_at(path)
     g.resolve(_vec(7.0))                               # guest:1
-    # Recreate the contradiction the way the old loop did (auditor stamped reject,
+    # Recreate the contradiction (auditor stamped reject,
     # human re-promoted without clearing) + un-guard so the migration re-runs.
     conn = g._db()
     try:

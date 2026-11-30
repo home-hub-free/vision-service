@@ -1,8 +1,8 @@
-"""Occupancy + history (§7/§9.4) — the agent's PULL surface (a snapshot, never a wake).
+"""Occupancy + history (§7/§9.4) — the PULL surface (a snapshot, never an event).
 
   * GET /occupancy            — full per-zone occupancy world-model snapshot.
   * GET /who_is_here?zone=    — flat "who is in (this) zone" list — the `who_is_here`
-                                tool the agent reads when it reasons (§7).
+                                list the reader and the listen service read (§7).
   * GET /history/who-came-by  — "who came by today?" from the event INDEX, never video.
   * GET /history/events       — events between two timestamps (timeline/scrubber, §9.5).
   * GET /history/segment      — the recording segment containing a timestamp (jump-to-clip).

@@ -168,8 +168,8 @@ def thumb(label_id: str):
 
 # Why an enrollment photo was refused → what the guided flow tells the user to DO
 # about it. Enrollment samples are the anchors every identity decision leans on, so
-# refusing junk here (instead of politely folding it in) is the whole ballgame —
-# the 2026-07-07 pollution started with profile-view 87px enroll frames.
+# refusing junk here (instead of politely folding it in) is the whole ballgame:
+# a profile-view 87px enroll frame is enough to pollute a profile.
 _ENROLL_REJECTIONS = {
     "no_face": "I can't see a face in that shot — center your face in the oval.",
     "multiple_faces": "I see more than one face — enroll one person at a time.",

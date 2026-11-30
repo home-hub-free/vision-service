@@ -1,17 +1,13 @@
 """Per-file footage indexing — the segments table mirrors the actual .mp4 files.
 
-WHY (found live 2026-07-06, first real use of playback): the recorder indexed one
-row per RECORDER RUN pointing at the camera's recordings DIRECTORY, while ffmpeg
-(`-f segment`, strftime names) writes 5-minute FILES — so the clip route (which
-serves one file, and guards with isfile) 404'd on EVERY row, and a SIGKILLed
-service left "recording…" rows open forever (an open row overlaps every future
-day's window, smearing the timeline). Files ARE the archive — the retention
-janitor already prunes per-file — so the index now follows disk:
+WHY: ffmpeg (`-f segment`, strftime names) writes 5-minute FILES and the clip route
+serves one file (guarded with isfile). Files ARE the archive — the retention
+janitor prunes per-file — so the index follows disk:
 
   * `scan_files` lists a camera's finished mp4s (start from the strftime name,
     end from mtime — codec-copy writes continuously, so last-write ≈ end);
-  * `sync_camera` reconciles the table (insert new files, purge the legacy
-    directory-shaped rows). Idempotent, cheap (one listdir), run on demand by
+  * `sync_camera` reconciles the table (insert new files, purge any
+    directory-shaped row). Idempotent, cheap (one listdir), run on demand by
     the /recordings routes and periodically by the janitor.
 
 A file younger than SETTLE_S is still being written: segmented mp4 gets its moov

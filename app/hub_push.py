@@ -1,12 +1,12 @@
-"""Hub room-digest push — the vision-service's feed into the agent's WORLD-MODEL.
+"""Hub room-digest push — the vision-service's feed into the house's WORLD-MODEL.
 
-Distinct from `ingest.py` (the MQTT producer, which feeds memory + the agent WAKE lane):
+Distinct from `ingest.py` (the MQTT producer, which feeds memory):
 this pushes a small per-zone occupancy+identity digest straight to the hub on every
 salient change, so the hub can FUSE it (with the satellite mic ambient + PIR presence)
-into the `rooms` map the agent reads on `GET /state` (PERCEPTION_TO_AGENT_PLAN §3.1).
-The hub is the single aggregator; the gateway stays single-source.
+into the `rooms` map the reader reads on `GET /state`.
+The hub is the single aggregator.
 
-Contract (mirrors the §3 RoomDigest the gateway renders):
+Contract (the hub's RoomDigest):
 
     POST /perception
     { "zone": "sala", "count": 2, "occupied": true,
@@ -139,7 +139,7 @@ def room_digest_payload(zone: str, snapshot_people: List[dict],
     # T2a (plan §4.2a): context-rule hint over the same signals — additive, hedged
     # downstream ("likely …"/"possibly …"), held through brief dropouts (hysteresis).
     # `hour`/`now` are injectable for tests.
-    # Since 2026-11-29 a fresh room READING (app/roomread.py: a local model looked) takes the
+    # A fresh room READING (app/roomread.py: a local model looked) takes the
     # slot; the rule table only speaks when there is none (reading off, eyes down, stale).
     now = time.time() if now is None else now
     read = roomread.current_hint(zone, now) if people else None

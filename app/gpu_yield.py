@@ -2,7 +2,7 @@
 
 The card is shared (LLM + whisper + TTS + this service) and continuous detection
 keeps its busy-time at 100%, so every voice stage queues behind vision and runs at
-~half speed (measured 2026-07-10: whisper 1.0s alone vs 3.1-3.8s in service; the
+~half speed (measured: whisper 1.0s alone vs 3.1-3.8s in service; the
 LLM 1.8s vs 3.4-4.2s). A voice turn is short and bursty — vision yielding for its
 duration costs a few seconds of presence-update lag ONLY while someone is actively
 talking to the house, and buys the turn back its uncontended speed.

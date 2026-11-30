@@ -1,6 +1,6 @@
 """Presence-ledger hysteresis — truthful edges under detector flap.
 
-Measured live 2026-07-06 (yolov8 on seated people): dropouts killed a track and a
+Measured live (yolov8 on seated people): dropouts killed a track and a
 re-detection minted a new one 30–170s later — ~700 false enter/leave edges in 6h,
 each one an agent wake and a memory lie. These tests pin the ledger semantics:
 people flap-heal silently, blips never announce, lefts are confirmed + stamped
@@ -344,7 +344,7 @@ def test_stale_sensor_reading_falls_back_to_120s_leave():
 
 def test_kill_switch_off_disables_adoption_and_sensor_hold():
     """assume_identity=False → the whole feature no-ops: no position adoption, no
-    sensor-hold, exactly today's 120s-then-left behaviour."""
+    sensor-hold, exactly the 120s-then-left behaviour."""
     cfg.assume_identity = False
     t = OccupancyTracker()
     t.update("cam", "sala", [_obs("1", _david())], now=0.0)
@@ -355,7 +355,7 @@ def test_kill_switch_off_disables_adoption_and_sensor_hold():
                  now=10.0 + cfg.leave_confirm_s + 1, zone_occupied=True)
     assert any(x.edge == EDGE_LEFT and x.identity.id == "u1" for x in e)
 
-# ── Ghost expiry (2026-07-19 live-defect fix — DATA_INTEGRITY_FOUNDATION Phase 1.5) ─
+# ── Ghost expiry ────────────────────────────────────────────────────────────────
 # Observed live: sala accumulated ~109 immortal ghosts (pending_left+assumed entries,
 # guest dwells past 53h) because (a) the sensor-hold had NO lifetime and any one real
 # person kept the zone sensor occupied, (b) conf-0.2 `guest:<n>` clusters counted as

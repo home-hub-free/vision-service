@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Dependency-free ONVIF CLI for the fleet cameras (proven against the Mercusys MC200,
-2026-07-02). Raw SOAP 1.2 + WS-Security UsernameToken(PasswordDigest) — no onvif-zeep,
+"""Dependency-free ONVIF CLI for the fleet cameras (proven against the Mercusys MC200).
+Raw SOAP 1.2 + WS-Security UsernameToken(PasswordDigest) — no onvif-zeep,
 no zeep, nothing outside the stdlib. This is the reference implementation for the
-in-service control seam (see docs/CAMERA_ONVIF_CONTROL_PLAN.md in the root workspace).
+in-service control seam (app/onvif.py).
 
 Credentials/host are NOT hardcoded: they're parsed from the first rtsp:// URL in
 VISION_STATIC_CAMERAS in ../.env (the same URL the reader uses), or overridden with

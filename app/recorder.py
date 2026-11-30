@@ -1,8 +1,8 @@
-"""Recording & storage (§9) — a first-class deliverable, moved off the hub.
+"""Recording & storage (§9).
 
-Reuses the proven `camera.recorder.ts` ffmpeg recipe (decoded/relayed JPEG frames →
-H.264, `tee` into segmented mp4 archive + HLS for low-CPU dashboard playback), now in
-the vision-service where the decoded frames + per-zone identity already live (so clips
+One ffmpeg recipe (decoded/relayed JPEG frames →
+H.264, `tee` into segmented mp4 archive + HLS for low-CPU dashboard playback), in
+the vision-service where the decoded frames + per-zone identity live (so clips
 can be tagged with who was present — the event index does that join, §9.4).
 
 Modes (§9.2, per-camera):
@@ -37,7 +37,7 @@ def ffmpeg_available() -> bool:
 
 
 # Passthrough supervision: a dead codec-copy ffmpeg is retried on this backoff.
-# Found live 2026-07-08: mc200's ffmpeg died ~2s after service boot (transient RTSP
+# Found live: mc200's ffmpeg died ~2s after service boot (transient RTSP
 # refusal while the substream reader was also connecting) and nothing ever restarted
 # it — the entrance camera silently recorded NOTHING for 4 days.
 RETRY_MIN_S = 10.0
@@ -76,7 +76,7 @@ def rtsp_copy_args(url: str, seg_out: str, hls_out: str,
 
 
 def _encode_args(encoder: str, fps: int) -> list:
-    """Map the encoder knob to ffmpeg flags. libx264 is today's recipe; vaapi/amf are
+    """Map the encoder knob to ffmpeg flags. libx264 is the default; vaapi/amf are
     the GPU-encode decision (§9.1) — wired but unproven, MEASURE before switching."""
     gop = max(2, fps * 2)
     if encoder == "vaapi":
@@ -97,9 +97,8 @@ class Recorder:
                  record_url: Optional[str] = None) -> None:
         self.cam_id = cam_id
         self.zone = zone
-        # NB: `index` is no longer written from here — segment rows are synced from
-        # the on-disk files (footage.py); a recorder-run row pointing at rec_dir was
-        # unplayable by the clip route and never closed on SIGKILL.
+        # NB: `index` is not written from here — segment rows are synced from
+        # the on-disk files (footage.py).
         self.index = index
         self.mode = mode or cfg.rec_mode_default
         # Dual-stream: when a full-quality MAIN rtsp:// stream is supplied, record it by

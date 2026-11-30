@@ -1,7 +1,7 @@
 """ONVIF control seam — PTZ / imaging / events / clock for the fleet's RTSP cameras.
 
 Ported from `tools/onvif_cli.py` (the stdlib-only reference client proven against the
-Mercusys MC200, 2026-07-02) per docs/CAMERA_ONVIF_CONTROL_PLAN.md. Raw SOAP 1.2 +
+Mercusys MC200). Raw SOAP 1.2 +
 WS-Security UsernameToken(PasswordDigest) — deliberately NO onvif-zeep/zeep: one small
 module speaks SOAP for the whole box, and every body shape below was verified against
 the real unit (fixtures in tests/fixtures/onvif/).
@@ -16,7 +16,7 @@ Design rules (plan §1):
   * A continuous move must NEVER be left running: `move_timed` clamps the ttl and
     schedules the Stop on a daemon timer (belt) while callers keep /stop (braces).
 
-Token trap (paid for 2026-07-02, don't rediscover): PTZ verbs want the PROFILE token
+Token trap: PTZ verbs want the PROFILE token
 (`profile_1`); imaging verbs want the VIDEO-SOURCE token (`raw_vs1`). Mixing them 400s.
 """
 from __future__ import annotations
@@ -189,7 +189,7 @@ class OnvifClient:
     def snapshot_uri(self) -> Optional[str]:
         """Media GetSnapshotUri for the first (= main/high-res) profile, or None when
         the camera doesn't support it — the C110 answers with a SOAP fault (verified
-        live 2026-07-06), so None routes the high-res sampler to its RTSP fallback."""
+        live), so None routes the high-res sampler to its RTSP fallback."""
         try:
             xml = self.call(self.media,
                             f"<trt:GetSnapshotUri><trt:ProfileToken>{self.profile_token()}"
@@ -372,7 +372,7 @@ class OnvifClient:
             if val is not None:
                 out[key] = val
         # IrCutFilter (day/night/IR) is in the ONVIF schema but ABSENT on the MC200's
-        # current fw (verified 2026-07-03) — carry it only when the camera reports it.
+        # current fw — carry it only when the camera reports it.
         ir = _tag(xml, "IrCutFilter")
         if ir is not None:
             out["ir_cut"] = _text(ir)

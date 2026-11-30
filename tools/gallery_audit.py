@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
 """Audit — and optionally detach — wrong/ambiguous member promotions in the gallery.
 
-Why this exists (identity-swap debug, 2026-07-06): guest clusters promoted into the
-WRONG household member (or sitting in a dead heat between two members) stamp their
-member's name on whoever walks by, and — before the resolve() ambiguity gate shipped —
-also reinforced that member's centroid with the other person's embeddings. Verified
-live: david-vs-Ana centroid cosine 0.459 (two different people should sit ~0.0–0.25)
-and coin-flip clusters like guest:54 (promoted→david, scores 0.404 david / 0.406 Ana).
+Why this exists: a guest cluster promoted into the WRONG household member (or sitting
+in a dead heat between two members) stamps its member's name on whoever walks by.
+Two different people's centroids should sit at cosine ~0.0–0.25.
 
 For every cluster promoted into a household member this scores its centroid against
 ALL member centroids and buckets it:

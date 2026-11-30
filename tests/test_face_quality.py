@@ -1,4 +1,4 @@
-"""Identity-grade quality gate — the 2026-07-07 pollution lesson.
+"""Identity-grade quality gate.
 
 Measured on the live capture ledger: ArcFace embeddings of small / blurry /
 turned-away faces are noise (one member's own enroll burst self-agreed at cos ~0.2),
