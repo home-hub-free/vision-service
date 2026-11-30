@@ -420,7 +420,7 @@ class CameraWorker(threading.Thread):
             # guest cluster (every detected person is labelled by default), else "person".
             if ident.name:
                 labels[t.track_id] = ident.name
-            elif ident.cls == "guest" and ident.id:
+            elif ident.cls == "guest" and ident.id and not ident.passing:
                 labels[t.track_id] = gallery.default_label(ident.id)
             else:
                 labels[t.track_id] = "person"

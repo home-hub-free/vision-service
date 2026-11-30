@@ -151,3 +151,20 @@ runtime; with one, uncomment `HIP_VISIBLE_DEVICES` + the `render`/`video` groups
 
 See **DECISIONS.md** for every knob with its default and how identity, review and recording
 work. Biometrics stay on the box; the hub never holds them.
+
+## Camera profile photos and passing faces
+
+**Camera profile photos.** A member's face profile is their enrolment photos (immutable anchors) plus, at most
+`VISION_FACE_CAMERA_ANCHOR_MAX` (12), photos the cameras took of them (`anchors.source = 'camera'`). A camera photo is
+never added on its own: recent confident matches are offered as cards at the head of the review queue
+(`GET /people/review`, `kind: "profile_photo"`, three per member at a time, the least like the photos already held
+first), and one is added only when a person answers yes (`POST /faces/captures/{id}/anchor {user_id}`; any other
+answer means it is not offered again). A candidate is judged against the **enrolment** photos alone
+(`_camera_anchor_ok`: score ≥ 0.45, margin ≥ 0.12), so a camera photo can never vouch for the next one.
+`GET /faces/{user}/camera-anchors` lists them, `DELETE /faces/camera-anchors/{id}` takes one back out.
+
+**Passing faces.** A face the gallery cannot place leaves the service as "someone" (`Identity.passing`, class
+`unknown`, no id): an unnamed cluster seen fewer than `VISION_GUEST_MIN_SIGHTINGS` times, and a member's own
+cluster on a frame too poor to carry their name. Inside the service the track keeps its cluster id, so the camera does
+not embed it again every frame. A visitor is a named guest or a face that has come back.
+

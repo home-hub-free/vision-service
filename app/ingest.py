@@ -110,7 +110,7 @@ def publish_signal(zone: str, cam_id: str, channel: str, value, meta: Optional[d
 
 def publish_edge(edge: Edge, occupancy_count: int) -> None:
     """Map one salient occupancy edge onto the ingestion bus; memory keeps all."""
-    meta = {"identity": edge.identity.as_meta()} if edge.identity.cls != "unknown" else {}
+    meta = {"identity": edge.identity.as_meta()} if edge.identity.placed else {}
     # The named edge itself, so Node-RED can route on `edge` (person_entered, …).
     meta_edge = {**meta, "edge": edge.edge}
     if edge.edge in _PERSON_TRUE:

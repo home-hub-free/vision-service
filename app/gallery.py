@@ -160,6 +160,10 @@ class Gallery:
                        source     TEXT NOT NULL DEFAULT 'enroll',
                        created_at TEXT NOT NULL DEFAULT (datetime('now')))""")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_anchors_user ON anchors(user_id)")
+            # Camera profile photos (source='camera'): the ledger capture each came from,
+            # and on the capture what a person answered when it was offered.
+            self._ensure_column(conn, "anchors", "capture_id", "INTEGER")
+            self._ensure_column(conn, "captures", "anchor_state", "TEXT")   # NULL | added | rejected
             conn.commit()
         finally:
             conn.close()
@@ -331,8 +335,8 @@ class Gallery:
                              (user_id, json.dumps(emb), source))
                 cap = max(1, cfg.face_anchor_cap)
                 conn.execute(
-                    """DELETE FROM anchors WHERE user_id=? AND id NOT IN
-                       (SELECT id FROM anchors WHERE user_id=? ORDER BY id DESC LIMIT ?)""",
+                    """DELETE FROM anchors WHERE user_id=? AND source != 'camera' AND id NOT IN
+                       (SELECT id FROM anchors WHERE user_id=? AND source != 'camera' ORDER BY id DESC LIMIT ?)""",
                     (user_id, user_id, cap))
                 anchors = [json.loads(r[0]) for r in conn.execute(
                     "SELECT embedding FROM anchors WHERE user_id=?", (user_id,))]
@@ -570,6 +574,156 @@ class Gallery:
             if uid == user_id:
                 return s
         return None
+
+    # ── camera profile photos ─────────────────────────────────────────────────
+    def _enrol_scores(self, emb: List[float]) -> List[Tuple[float, str]]:
+        """Every member scored against the photos they ENROLLED, best first. This is the
+        only judge of whether a camera face may become a profile photo: camera anchors
+        are left out, so one cannot vouch for the next."""
+        conn = self._db()
+        try:
+            sets: dict = {}
+            for uid, blob in conn.execute("SELECT user_id, embedding FROM anchors WHERE source != 'camera'"):
+                sets.setdefault(uid, []).append(json.loads(blob))
+        finally:
+            conn.close()
+        return sorted(((self._anchor_score(emb, a), uid) for uid, a in sets.items()), reverse=True)
+
+    def _camera_anchor_ok(self, emb: List[float], user_id: str) -> Optional[float]:
+        """The score if this face may become a profile photo of that member, else None."""
+        ranked = self._enrol_scores(emb)
+        if not ranked or ranked[0][1] != user_id:
+            return None
+        score = ranked[0][0]
+        margin = score - ranked[1][0] if len(ranked) > 1 else float("inf")
+        if score < cfg.face_camera_anchor_threshold or margin < cfg.face_camera_anchor_margin:
+            return None
+        return score
+
+    def camera_anchor_candidates(self) -> List[dict]:
+        """Camera faces worth offering as extra profile photos: recent confident matches
+        of a member, each one checked against their enrolment photos, least like the
+        photos the profile already holds first (a new look teaches more than a repeat).
+        At most face_camera_anchor_offer per member at a time, and none once the member
+        holds face_camera_anchor_max camera photos."""
+        conn = self._db()
+        try:
+            held: dict = {}
+            n_camera: dict = {}
+            for uid, blob, source in conn.execute("SELECT user_id, embedding, source FROM anchors"):
+                held.setdefault(uid, []).append(json.loads(blob))
+                if source == "camera":
+                    n_camera[uid] = n_camera.get(uid, 0) + 1
+            names = dict(conn.execute("SELECT user_id, name FROM faces").fetchall())
+            rows = conn.execute(
+                """SELECT id, ts, resolved_id, embedding, path, thumb_box FROM captures
+                   WHERE kind='match' AND anchor_state IS NULL AND path IS NOT NULL
+                     AND ts > datetime('now', ?) ORDER BY id DESC""",
+                (f"-{max(1, cfg.face_camera_anchor_days)} days",)).fetchall()
+        finally:
+            conn.close()
+        pool: dict = {}
+        for cid, ts, uid, blob, path, box_raw in rows:
+            if uid not in held or n_camera.get(uid, 0) >= cfg.face_camera_anchor_max:
+                continue
+            if not os.path.isfile(os.path.join(self.captures_dir, path)):
+                continue                      # nothing a person could look at
+            emb = json.loads(blob)
+            score = self._camera_anchor_ok(emb, uid)
+            if score is None:
+                continue
+            try:
+                box = json.loads(box_raw) if box_raw else None
+            except (ValueError, TypeError):
+                box = None
+            pool.setdefault(uid, []).append({"capture_id": cid, "ts": ts, "user_id": uid,
+                                             "name": names.get(uid), "score": round(score, 3),
+                                             "face_box": box if box and len(box) == 4 else None,
+                                             "_emb": emb})
+        out: List[dict] = []
+        for uid, cands in pool.items():
+            have = list(held[uid])
+            room = min(cfg.face_camera_anchor_offer, cfg.face_camera_anchor_max - n_camera.get(uid, 0))
+            for _ in range(max(0, room)):
+                if not cands:
+                    break
+                best = min(cands, key=lambda c: max(_cosine(c["_emb"], h) for h in have))
+                cands.remove(best)
+                if max(_cosine(best["_emb"], h) for h in have) > 0.9:
+                    break                     # everything left repeats a photo already held
+                have.append(best["_emb"])
+                out.append({k: v for k, v in best.items() if k != "_emb"})
+        return out
+
+    def add_camera_anchor(self, capture_id: int, user_id: str) -> bool:
+        """A person said yes: this camera face becomes one more profile photo of the
+        member. Checked again here (the right member, still clears the enrolment
+        photos, the cap), so a stale or hand-made request cannot add a stranger."""
+        conn = self._db()
+        try:
+            row = conn.execute(
+                "SELECT kind, resolved_id, embedding, anchor_state FROM captures WHERE id=?",
+                (capture_id,)).fetchone()
+            n = conn.execute("SELECT COUNT(*) FROM anchors WHERE user_id=? AND source='camera'",
+                             (user_id,)).fetchone()[0]
+        finally:
+            conn.close()
+        if (not row or row[0] != "match" or row[1] != user_id or row[3] is not None
+                or n >= cfg.face_camera_anchor_max):
+            return False
+        emb = json.loads(row[2])
+        if self._camera_anchor_ok(emb, user_id) is None:
+            return False
+        with _lock:
+            conn = self._db()
+            try:
+                conn.execute(
+                    "INSERT INTO anchors (user_id, embedding, source, capture_id) VALUES (?,?,'camera',?)",
+                    (user_id, json.dumps(_normalise(emb)), capture_id))
+                conn.execute("UPDATE captures SET anchor_state='added' WHERE id=?", (capture_id,))
+                conn.commit()
+            finally:
+                conn.close()
+        return True
+
+    def reject_camera_anchor(self, capture_id: int) -> bool:
+        """A person said no (or "that is someone else"): the photo is never offered again."""
+        with _lock:
+            conn = self._db()
+            try:
+                cur = conn.execute(
+                    "UPDATE captures SET anchor_state='rejected' WHERE id=? AND anchor_state IS NULL",
+                    (capture_id,))
+                conn.commit()
+                return cur.rowcount > 0
+            finally:
+                conn.close()
+
+    def camera_anchors(self, user_id: str) -> List[dict]:
+        conn = self._db()
+        try:
+            return [{"id": r[0], "capture_id": r[1], "created_at": r[2]} for r in conn.execute(
+                "SELECT id, capture_id, created_at FROM anchors WHERE user_id=? AND source='camera' ORDER BY id DESC",
+                (user_id,))]
+        finally:
+            conn.close()
+
+    def remove_camera_anchor(self, anchor_id: int) -> bool:
+        """Take a camera profile photo back out of a member's profile. Enrolment photos
+        are not removed here. The capture can be offered again."""
+        with _lock:
+            conn = self._db()
+            try:
+                row = conn.execute("SELECT capture_id FROM anchors WHERE id=? AND source='camera'",
+                                   (anchor_id,)).fetchone()
+                if not row:
+                    return False
+                conn.execute("DELETE FROM anchors WHERE id=?", (anchor_id,))
+                conn.execute("UPDATE captures SET anchor_state=NULL WHERE id=?", (row[0],))
+                conn.commit()
+                return True
+            finally:
+                conn.close()
 
     def member_similarity(self) -> List[dict]:
         """Pairwise member-vs-member confusability — THE smear tripwire. Score =
@@ -1245,7 +1399,19 @@ class Gallery:
                 ],
                 "rejected_user_ids": sorted(rejected),
             })
-        return {"queue": queue, "healed": healed}
+        photos = [{
+            "guest_id": f"capture:{c['capture_id']}",
+            "capture_id": c["capture_id"],
+            "kind": "profile_photo",
+            "label": "Foto de cámara",
+            "sightings": 1, "first_seen": c["ts"], "last_seen": c["ts"],
+            "has_thumb": True, "face_box": c["face_box"], "no_face": False,
+            "tier": "suggest",
+            "suggested": {"kind": "member", "id": c["user_id"], "name": c["name"], "score": c["score"]},
+            "candidates": [{"kind": "member", "id": c["user_id"], "name": c["name"], "score": c["score"]}],
+            "rejected_user_ids": [],
+        } for c in self.camera_anchor_candidates()]
+        return {"queue": photos + queue, "healed": healed}
 
     def triage_review(self, apply: bool = False, budget_s: float = 15.0) -> dict:
         """Review-queue triage — the "Clean up" button. Re-judges every queued
@@ -1453,7 +1619,7 @@ class Gallery:
                 # 20s re-verify upgrades the label as soon as a frame reads decisively.
                 self._capture("ambiguous", emb, thumb, thumb_box, cluster_id=gid,
                               score=cscore)
-                return Identity(id=gid, name=None, cls="guest",
+                return Identity(id=gid, name=None, cls="guest", passing=True,   # a member's own cluster on a poor frame: someone, never a visitor
                                 confidence=min(0.6, 0.3 + 0.05 * sightings))
             # `reinforced` reflects an ACTUAL fold — no-op for anchored members and when
             # frozen (see match path); take it from the return, not the intent.
@@ -1485,5 +1651,10 @@ class Gallery:
         # before", not "this is verified David". A consumer stays polite/cautious.
         self._capture("cluster", emb, thumb, thumb_box, resolved_id=gid,
                       cluster_id=gid, score=cscore)
+        # A face that resembles nobody and has not come back is "someone", not a visitor:
+        # most are a family member on a frame too far or too angled to read (a 3-person house
+        # minted ~40 one-sighting "guests" a day). It becomes a guest when it is named or
+        # has been seen guest_min_sightings times.
         return Identity(id=gid, name=gname, cls="guest",
+                        passing=gname is None and sightings < cfg.guest_min_sightings,
                         confidence=min(0.6, 0.3 + 0.05 * sightings))

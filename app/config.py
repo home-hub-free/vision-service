@@ -231,6 +231,10 @@ class Config:
     # Empty URL = off (the rule-table hint above is then the only activity hint). The URL is an
     # OpenAI-compatible llama-server with image input: the live house model (:8083, Gemma + its vision file).
     room_read_url: str = field(default_factory=lambda: os.getenv("VISION_ROOM_READ_URL", ""))
+    # The model server keeps one set of instructions ready per place, and every caller names its own
+    # (nlu/gemma.py lists them). A look is a picture and never repeats, so it goes to the place kept for that: 4.
+    # -1 = name none (the server then takes whichever place was used least, pushing out its instructions).
+    room_read_slot: int = field(default_factory=lambda: _i("VISION_ROOM_READ_SLOT", -1))
     # Background looks per occupied room, every N seconds. 0 = none: looks happen only on demand
     # (GET /room/{zone}/look), the default.
     room_read_interval_s: float = field(default_factory=lambda: _f("VISION_ROOM_READ_INTERVAL_S", 0.0))
@@ -402,6 +406,16 @@ class Config:
     face_autoheal_threshold: float = field(default_factory=lambda: _f("VISION_FACE_AUTOHEAL_THRESHOLD", 0.5))
     face_autoheal_margin: float = field(default_factory=lambda: _f("VISION_FACE_AUTOHEAL_MARGIN", 0.08))
     face_suggest_threshold: float = field(default_factory=lambda: _f("VISION_FACE_SUGGEST_THRESHOLD", 0.2))
+    # Camera profile photos: a face the cameras matched to a member may become one more
+    # anchor of that member, so the profile also holds how they look FROM the cameras.
+    # Never automatic: the photo is offered in the review queue and added on a person's
+    # yes. A candidate is judged against the ENROLMENT anchors alone (score + margin), so
+    # camera anchors can never vouch for more camera anchors.
+    face_camera_anchor_threshold: float = field(default_factory=lambda: _f("VISION_FACE_CAMERA_ANCHOR_THRESHOLD", 0.45))
+    face_camera_anchor_margin: float = field(default_factory=lambda: _f("VISION_FACE_CAMERA_ANCHOR_MARGIN", 0.12))
+    face_camera_anchor_max: int = field(default_factory=lambda: _i("VISION_FACE_CAMERA_ANCHOR_MAX", 12))      # per member
+    face_camera_anchor_offer: int = field(default_factory=lambda: _i("VISION_FACE_CAMERA_ANCHOR_OFFER", 3))   # cards per member at a time
+    face_camera_anchor_days: int = field(default_factory=lambda: _i("VISION_FACE_CAMERA_ANCHOR_DAYS", 21))    # how far back to look
     # Autoheal MATURITY: a cluster must earn the right to be silently folded into an
     # identity — never promote a single frame (a single-sighting cluster is
     # a junk embedding that would wear a member's name).

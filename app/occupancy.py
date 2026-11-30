@@ -62,11 +62,24 @@ class Identity:
     cls: str                     # "household" | "guest" | "unknown"
     confidence: float
     via: str = "face"
+    # A face the gallery could not place: a cluster seen too few times to be a visitor the
+    # house knows, or a member's own cluster on a frame too poor to carry their name. Inside
+    # the service it keeps its cluster id and class (the track stays resolved, so the camera
+    # does not embed it again every frame); everything that LEAVES the service (the hub's
+    # room picture, edges, the event index, the overlay) reports it as "someone".
+    passing: bool = False
 
     def key(self) -> str:
         return self.id or f"unknown:{self.cls}"
 
+    @property
+    def placed(self) -> bool:
+        """The house can say who or what this person is: a member, or a visitor it knows."""
+        return self.cls != "unknown" and not self.passing
+
     def as_meta(self) -> dict:
+        if self.passing:
+            return {"id": None, "name": None, "class": "unknown", "via": self.via, "confidence": 0.0}
         return {"id": self.id, "name": self.name, "class": self.cls,
                 "via": self.via, "confidence": round(self.confidence, 3)}
 
@@ -424,7 +437,7 @@ class OccupancyTracker:
         if self._suppressed_by_cooldown(entry.zone, entry.identity, now):
             return
         edges.append(self._mk_presence(EDGE_ENTERED, entry, now))
-        if entry.identity.cls != "unknown":
+        if entry.identity.placed:
             edges.append(self._identify_edge(entry, now))
 
     def _oldest_pending_unknown(self, zone: str) -> Optional[_Presence]:

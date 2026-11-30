@@ -50,8 +50,37 @@ def people_review():
     and reported under `healed` (never shown as cards)."""
     result = gallery.review_queue()
     for card in result["queue"]:
-        card["thumb"] = f"faces/thumb/{card['guest_id']}" if card.get("has_thumb") else None
+        if card.get("capture_id"):   # a camera face offered as a profile photo: its archived crop
+            card["thumb"] = f"faces/captures/{card['capture_id']}/image"
+        else:
+            card["thumb"] = f"faces/thumb/{card['guest_id']}" if card.get("has_thumb") else None
     return result
+
+
+@router.post("/faces/captures/{capture_id}/anchor")
+def answer_profile_photo(capture_id: int, user_id: Optional[str] = Body(None, embed=True),
+                         authorization: Optional[str] = Header(None)):
+    """The answer to a "profile photo" card. With the member the photo was offered for:
+    it becomes one more photo of their face profile. With anybody else, or nobody: it
+    is never offered again. Nothing is added to a profile without this call."""
+    require_user(authorization)
+    if user_id and gallery.add_camera_anchor(capture_id, user_id):
+        return {"ok": True, "capture_id": capture_id, "added": True, "user_id": user_id}
+    gallery.reject_camera_anchor(capture_id)
+    return {"ok": True, "capture_id": capture_id, "added": False}
+
+
+@router.get("/faces/{user_id}/camera-anchors")
+def list_camera_anchors(user_id: str):
+    return {"anchors": gallery.camera_anchors(user_id)}
+
+
+@router.delete("/faces/camera-anchors/{anchor_id}")
+def remove_camera_anchor(anchor_id: int, authorization: Optional[str] = Header(None)):
+    require_user(authorization)
+    if not gallery.remove_camera_anchor(anchor_id):
+        raise HTTPException(status_code=404, detail="camera profile photo not found")
+    return {"ok": True, "anchor_id": anchor_id}
 
 
 @router.post("/people/review/triage")

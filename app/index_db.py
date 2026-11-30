@@ -69,7 +69,8 @@ class EventIndex:
                     """INSERT INTO events (cam_id, zone, ts, edge, identity_id, identity_name, identity_class)
                        VALUES (?,?,?,?,?,?,?)""",
                     (edge.cam_id, edge.zone, edge.ts, edge.edge,
-                     edge.identity.id, edge.identity.name, edge.identity.cls),
+                     *((edge.identity.id, edge.identity.name, edge.identity.cls) if edge.identity.placed
+                       else (None, None, "unknown"))),
                 )
                 conn.commit()
             finally:
