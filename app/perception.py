@@ -551,6 +551,31 @@ class _InsightFaceEngine:
               f"quality(det≥{cfg.face_min_det_score} yaw≤{cfg.face_max_yaw} "
               f"pitch≤{cfg.face_max_pitch} sharp≥{cfg.face_min_sharpness})", flush=True)
 
+    def _detect(self, img) -> list:
+        """Faces in `img` for the live path, at the scale that reads them. The
+        detector fits its input to det_size, so an image smaller than det_size is
+        ENLARGED: that finds a far face, and it loses a near one (a person at a desk
+        camera: a 180px face enlarged 2.5x is past what SCRFD detects; measured on
+        the office ESP32-CAM, no face in 14 of 18 frames, 15 of 18 read at native
+        scale). So when the enlarged pass yields no identity-grade face, the same
+        image is read once more at native scale (set on a det_size canvas, top-left,
+        so the boxes keep `img` coordinates) and the pass with an identity-grade
+        face wins."""
+        faces = self._app.get(img)
+        if any(face_quality_reason(f, img) is None for f in faces):
+            return faces
+        side = max(160, cfg.face_det_size)
+        h, w = img.shape[:2]
+        if max(h, w) >= side:
+            return faces  # already read at native scale or reduced
+        import numpy as np  # type: ignore
+        canvas = np.zeros((side, side, 3), dtype=img.dtype)
+        canvas[:h, :w] = img
+        native = self._app.get(canvas)
+        if any(face_quality_reason(f, img) is None for f in native):
+            return native
+        return faces or native
+
     def embed(self, frame, bbox: BBox) -> Optional[List[float]]:
         hit = self.embed_face(frame, bbox)
         return hit[0] if hit else None
@@ -568,7 +593,7 @@ class _InsightFaceEngine:
         crop = frame[oy:y2, ox:x2]
         if crop is None or getattr(crop, "size", 0) == 0:
             return None
-        faces = self._app.get(crop)
+        faces = self._detect(crop)
         if not faces:
             return None
         face = max(faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
@@ -589,7 +614,7 @@ class _InsightFaceEngine:
         if frame is None or getattr(frame, "size", 0) == 0:
             return []
         out: List[Tuple[Optional[List[float]], BBox]] = []
-        for face in self._app.get(frame):
+        for face in self._detect(frame):
             emb = getattr(face, "normed_embedding", None)
             if emb is None:
                 continue

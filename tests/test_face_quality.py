@@ -146,3 +146,40 @@ def test_assess_thumb_reasons():
     # Null engine (no model) can't judge → None, so triage leaves the card alone.
     from app.perception import NullFaceEngine
     assert NullFaceEngine().assess_thumb(frame) is None
+
+
+class _ScaleApp:
+    """A detector that, like SCRFD, loses a near face when the image is enlarged:
+    it finds the face only on an image at least `side` px (the native-scale canvas)."""
+
+    def __init__(self, face, side):
+        self._face, self._side, self.seen = face, side, []
+
+    def get(self, img):
+        self.seen.append(img.shape[:2])
+        return [self._face] if max(img.shape[:2]) >= self._side else []
+
+
+def test_near_face_is_read_at_native_scale_when_the_enlarged_pass_finds_none():
+    _reset_gates()
+    side = max(160, cfg.face_det_size)
+    eng = _InsightFaceEngine.__new__(_InsightFaceEngine)
+    eng._app = _ScaleApp(_Face(bbox=(20, 20, 180, 180)), side)
+    frame = _sharp_frame(400, 400)
+    emb, fbox = eng.embed_face(frame, (100, 50, 400, 400))
+    assert emb is not None
+    assert fbox == (120, 70, 280, 230)          # canvas boxes are crop coordinates
+    assert eng._app.seen == [(350, 300), (side, side)]
+    # the multi-person pass reads the frame the same way
+    eng._app.seen.clear()
+    assert [e is not None for e, _ in eng.faces(frame)] == [True]
+
+
+def test_identity_grade_face_on_the_first_pass_is_not_read_twice():
+    _reset_gates()
+    eng = _engine([_Face()])
+    calls = []
+    real = eng._app.get
+    eng._app.get = lambda img: (calls.append(1), real(img))[1]
+    assert eng.embed_face(_sharp_frame(), (0, 0, 320, 320))[0] is not None
+    assert len(calls) == 1
