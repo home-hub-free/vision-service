@@ -193,10 +193,13 @@ def look(zone: str, jpeg: bytes, timeout: float = 20.0) -> dict:
     content = [{"type": "image_url", "image_url": {
         "url": "data:image/jpeg;base64," + base64.b64encode(_shrink(jpeg)).decode()}},
         {"type": "text", "text": prompt_for(zone)}]
-    body = json.dumps({"messages": [{"role": "user", "content": content}], "max_tokens": 60,
-                       "temperature": 0, "chat_template_kwargs": {"enable_thinking": False},
-                       "response_format": {
-                           "type": "json_schema", "json_schema": {"name": "lectura", "schema": SCHEMA}}}).encode()
+    req_body = {"messages": [{"role": "user", "content": content}], "max_tokens": 60,
+                "temperature": 0, "chat_template_kwargs": {"enable_thinking": False},
+                "response_format": {
+                    "type": "json_schema", "json_schema": {"name": "lectura", "schema": SCHEMA}}}
+    if cfg.room_read_slot >= 0:   # its own place in the model server, so a look never pushes out another caller's instructions
+        req_body["id_slot"] = cfg.room_read_slot
+    body = json.dumps(req_body).encode()
     req = urllib.request.Request(cfg.room_read_url.rstrip("/") + "/v1/chat/completions", data=body,
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
