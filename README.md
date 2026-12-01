@@ -3,7 +3,7 @@ title: vision-service
 summary: Local-first camera perception (:8130) — MJPEG/RTSP readers → person/face → occupancy/identity world-model for the house, plus the on-demand room reading; run, endpoints, contracts, adding a camera.
 status: LIVE
 owner: vision-service
-updated: 2026-07-04
+updated: 2026-11-30
 tags: [vision, camera, perception, python]
 ---
 
@@ -62,8 +62,8 @@ On demand only (`GET /room/{zone}/look`), one frame of a room goes to the house'
 no second model) and comes back as a small reading in the model's own words: `que_pasa` (eight
 words at most), `juntos`, `ritmo`. Skipped when nobody is seen, the camera is private, or the room
 has no IP camera; a look younger than 15 s is reused. Callers: the listen service when it gathers
-facts for a decision (`nlu/listen/engine.py` `room_look`) and the command reader on a question
-about the house or its people (`nlu/move/house.py` `_looks`). A look younger than
+facts for a decision (`nlu/listen/engine.py` `room_look`) and the house's brain when a question
+needs it (the harness's `room_look` tool, `harness/src/house.ts`). A look younger than
 `VISION_ROOM_READ_STALE_S` (120) also rides the hub digest as `activity_hint`, with the rule
 table (`app/actions.py`) as the fallback. Looks are kept in `data/roomread.db`; frames are never
 stored by it and never leave the box. There is no timer: `VISION_ROOM_READ_INTERVAL_S` (default 0)
