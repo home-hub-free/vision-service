@@ -183,7 +183,8 @@ and no readable face keeps the name. It leaves the service as `via: "body"`, wit
 
 - **It proves itself before it names.** Each time a face names a body, the service first writes down what the look
   alone would have said, from looks at least 5 minutes old (`VISION_BODY_PROOF_GAP_S`): a score, a lead over the
-  next person, right or wrong (`data/bodyproof.json`, numbers only, the last 300). The carry names nobody until
+  next person, right or wrong (`data/bodyproof.json`, numbers only, the last 300). One check a person every 5 minutes, so one long
+  stay cannot fill the record. The carry names nobody until
   there is a score from which at least 40 of those bodies would have been named and 95 in 100 of them rightly
   (`VISION_BODY_PROOF_MIN`, `VISION_BODY_BAR`); it takes the lowest such score, and goes quiet again when none
   holds. `GET /body` shows where it stands; the log says when it starts and stops naming.

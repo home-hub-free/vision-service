@@ -111,6 +111,16 @@ def test_a_look_learned_a_moment_ago_is_no_proof(tmp_path):
     assert m.status()["checks"] == 0
 
 
+def test_one_long_stay_is_one_check_every_five_minutes_not_one_a_face_reading(tmp_path):
+    m = BodyMemory(str(tmp_path / "proof.json"))
+    m.confirm(ANA, RED, NOW)
+    for i in range(400, 1300, 20):        # fifteen minutes at the counter, her face read every 20 s
+        m.confirm(ANA, RED, NOW + i)
+    assert m.status()["checks"] == 3
+    m.confirm(DAVID, NEAR_RED, NOW + 1300)     # another person is their own check
+    assert m.status()["checks"] == 4
+
+
 def test_a_body_given_the_other_persons_name_counts_against_the_record(tmp_path):
     """Only Ana was seen today; a face then names David on a body that looks like hers."""
     m = BodyMemory(str(tmp_path / "proof.json"))

@@ -63,6 +63,7 @@ class BodyMemory:
         self._day: Optional[str] = None
         self._looks: Dict[str, List[Tuple[float, object]]] = {}     # person id -> [(when, look)]
         self._who: Dict[str, Tuple[Optional[str], str]] = {}        # person id -> (name, class)
+        self._checked: Dict[str, float] = {}                        # person id -> when last checked
         self._checks: List[dict] = self._read()
         self._floor = self._settle()
 
@@ -121,13 +122,15 @@ class BodyMemory:
     def confirm(self, ident: Identity, look, now: float) -> None:
         """A face named this body on this frame. Write down what the look alone would have said, from what
         was remembered `cfg.body_proof_gap_s` ago (a look learned a second ago proves nothing), then learn
-        the look."""
+        the look. One check a person in that same span: a face is read every few seconds while someone
+        stands at the counter, and one long stay must not fill the record with the same easy answer."""
         if not ident.id:
             return
         with self._lock:
             self._turn(now)
             said, score, lead = self._best(look, before=now - cfg.body_proof_gap_s)
-            if said is not None:
+            if said is not None and now - self._checked.get(ident.id, 0.0) >= cfg.body_proof_gap_s:
+                self._checked[ident.id] = now
                 self._checks.append({"t": round(now), "s": round(score, 4), "m": round(lead, 4),
                                      "ok": said == ident.id})
                 del self._checks[:-cfg.body_proof_n]
