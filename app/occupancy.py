@@ -233,6 +233,8 @@ class OccupancyTracker:
 
     def __init__(self) -> None:
         self._tracks: Dict[str, _Track] = {}
+        # The track keys the camera really saw on the pass being registered (update()).
+        self._seen_now: set = set()
         # The presence ledger: (zone, identity-key) -> _Presence.
         self._presence: Dict[Tuple[str, str], _Presence] = {}
         # Per-zone re-arm memory: identity-key -> ts it last (confirmed) left. A
@@ -265,6 +267,7 @@ class OccupancyTracker:
             self._zone_sensor[zone] = (bool(zone_occupied), now)
         edges: List[Edge] = []
         seen_keys = set()
+        seen: List[_Track] = []
 
         for obs in observations:
             key = f"{cam_id}:{obs.track_id}"
@@ -277,14 +280,23 @@ class OccupancyTracker:
             tr.hits += 1
             tr.context = obs.context
             tr.tainted = obs.tainted
-            tr.identity = _better(tr.identity, obs.identity)
+            # A face nobody can place (`passing`: an unnamed cluster) is no identity here.
+            # Keyed by its cluster it was a person of its own: one body whose poor face
+            # fell into three clusters was three people in the room, and none of them
+            # could be rejoined to the body the camera had just lost.
+            tr.identity = _better(tr.identity, obs.identity if obs.identity.placed else UNKNOWN)
             self._update_motion(tr, obs, now)
             if obs.posture is not None:
                 self._update_posture(tr, obs.posture, now)
             alert = self._maybe_posture_alert(tr, now)
             if alert is not None:
                 edges.append(alert)
+            seen.append(tr)
 
+        # Registration comes after every track of the frame is known: taking the place of
+        # a body the camera has just lost needs to know which tracks this frame really saw.
+        self._seen_now = seen_keys
+        for tr in seen:
             # Cross to "present" after enter_frames consecutive sightings (debounce),
             # then keep the track registered in the ledger; a resolved/improved
             # identity re-registers under the person's real key.
@@ -325,10 +337,14 @@ class OccupancyTracker:
         entry = self._presence.get((tr.zone, key))
 
         # Adoption: a NEW unresolved track in a zone where an unresolved person is
-        # pending-left is presumed to be that same person re-detected.
+        # pending-left is presumed to be that same person re-detected. So is one where the
+        # camera lost sight of an unresolved person on this very pass (`_lost_unknown`): the
+        # tracker gives a body a new id within a second or two, long before the old track's
+        # grace runs out, and without this each new id was one more person in the room.
         if entry is None and not tr.identity.id:
-            adopted = self._oldest_pending_unknown(tr.zone)
+            adopted = self._oldest_pending_unknown(tr.zone) or self._lost_unknown(tr)
             if adopted is not None:
+                self._forget_tracks(adopted)
                 del self._presence[(adopted.zone, adopted.key)]
                 adopted.key = key
                 self._presence[(tr.zone, key)] = adopted
@@ -343,6 +359,7 @@ class OccupancyTracker:
         if entry is None and not tr.identity.id and cfg.assume_identity:
             ghost = self._adoptable_named_ghost(tr, now)
             if ghost is not None:
+                self._forget_tracks(ghost)
                 self._adopted[tr.key] = ghost.key
                 key = ghost.key
                 ghost.assumed = True
@@ -449,22 +466,71 @@ class OccupancyTracker:
                       and not e.identity.id]
         return min(candidates, key=lambda e: e.pending_left_since) if candidates else None
 
+    def _lost_track(self, e: _Presence, cam_id: str) -> Optional[_Track]:
+        """The track this person was last seen on, when the camera has only just lost
+        sight of them: every track that supports the entry is this camera's and none was
+        seen on this pass (the tracker dropped it a moment ago; its leave_grace_s has not
+        run out, so the entry is not pending-left yet). None when the person is still
+        seen, or the entry has no track."""
+        trs = [self._tracks.get(k) for k in e.tracks]
+        if not trs or any(t is None or t.cam_id != cam_id or t.key in self._seen_now for t in trs):
+            return None
+        return max(trs, key=lambda t: t.last_seen)
+
+    def _lost_unknown(self, tr: _Track) -> Optional[_Presence]:
+        """The unresolved person this camera lost sight of on this pass, for a new
+        unresolved track to take the place of: the nearest one when there are several.
+        No distance is asked for: a body the tracker re-detects has usually moved, and one
+        person leaving the frame as another comes in is the same count either way."""
+        best: Optional[Tuple[float, _Presence]] = None
+        for e in self._presence.values():
+            if e.zone != tr.zone or e.identity.id:
+                continue
+            lost = self._lost_track(e, tr.cam_id)
+            if lost is None:
+                continue
+            far = 0.0
+            if lost.norm_bbox is not None and tr.norm_bbox is not None:
+                a, b = lost.norm_bbox, tr.norm_bbox
+                far = math.hypot((a[0] + a[2] - b[0] - b[2]) / 2.0, (a[1] + a[3] - b[1] - b[3]) / 2.0)
+            if best is None or far < best[0]:
+                best = (far, e)
+        return best[1] if best else None
+
+    def _forget_tracks(self, e: _Presence) -> None:
+        """The tracks an adopted entry was last seen on are over for the ledger: the new
+        track carries the person now. (A pending-left entry has none.) Should the tracker
+        revive an old id, it comes back as a new track and registers again."""
+        for k in list(e.tracks):
+            self._tracks.pop(k, None)
+            self._adopted.pop(k, None)
+        e.tracks.clear()
+
     def _adoptable_named_ghost(self, tr: _Track, now: float) -> Optional[_Presence]:
         """The ONE named, dropout-signature ghost on this camera whose remembered
-        position `tr` re-detects — or None. Ambiguity is fatal by design: two candidate
-        ghosts in range, a tainted new track, OR a second unresolved track also at that
-        spot → adopt nobody (guessing between people is exactly the false-ID we avoid).
-        A track with no position (null build / face-only cam) can't be anchored either."""
+        position `tr` re-detects — or None. A ghost is a named person who is pending-left,
+        or one the camera lost sight of on this very pass (`_lost_track`: the tracker gave
+        the body a new id before the old track's grace ran out). Ambiguity is fatal by
+        design: two candidate ghosts in range, a tainted new track, OR a second unresolved
+        track also at that spot → adopt nobody (guessing between people is exactly the
+        false-ID we avoid). A track with no position (null build / face-only cam) can't be
+        anchored either."""
         if tr.tainted or tr.norm_bbox is None:
             return None
-        candidates = [
-            e for e in self._presence.values()
-            if e.zone == tr.zone and e.pending_left_since is not None
-            and e.identity.id and not e.exit_signature and not e.assumed
-            and e.last_cam == tr.cam_id and now >= e.adopt_block_until
-            and e.last_bbox_n is not None
-            and self._position_match(e.last_bbox_n, tr.norm_bbox)
-        ]
+        candidates = []
+        for e in self._presence.values():
+            if e.zone != tr.zone or not e.identity.id or e.assumed or now < e.adopt_block_until:
+                continue
+            if e.pending_left_since is not None:
+                if e.exit_signature or e.last_cam != tr.cam_id or e.last_bbox_n is None:
+                    continue
+            else:
+                lost = self._lost_track(e, tr.cam_id)
+                if lost is None or lost.norm_bbox is None or self._exit_signature(lost):
+                    continue
+                e.last_bbox_n = lost.norm_bbox
+            if self._position_match(e.last_bbox_n, tr.norm_bbox):
+                candidates.append(e)
         if len(candidates) != 1:
             return None
         ghost = candidates[0]

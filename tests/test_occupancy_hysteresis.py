@@ -452,3 +452,77 @@ def test_reap_does_not_regress_flap_healing():
     assert t.snapshot("sala", now=81.0)["sala"][0]["since"] == 0.0  # dwell continuous
     assert [e.edge for e in t.reap(now=85.0)] == []                # live track: untouched
     assert t.snapshot("sala", now=85.0)["sala"][0].get("pending_left") is None
+
+
+# ── one person stays one person (2026-12-16) ───────────────────────────────────
+# Measured on the kitchen: the ledger held four or more people at once during 33 of 59
+# occupied hours, in a house of three. The tracker gives a body a new id within a second
+# or two, before the old track's grace runs out; and each unnamed face cluster was a person.
+def _count(t, zone="sala"):
+    return len(t.who_is_here(zone))
+
+
+def test_a_body_the_tracker_renumbers_is_still_one_person():
+    t = OccupancyTracker()
+    for i in range(10):
+        t.update("cam1", "sala", [_obs("1")], now=100.0 + i * 0.2)
+    assert _count(t) == 1
+    # The tracker loses id 1 for half a second and calls the same body 2, then 3, then 4.
+    now = 102.5
+    for tid in ("2", "3", "4"):
+        for i in range(10):
+            edges = t.update("cam1", "sala", [_obs(tid)], now=now + i * 0.2)
+            assert _count(t) == 1
+            assert not any(e.edge == EDGE_ENTERED for e in edges if now + i * 0.2 > 110.0)
+        now += 2.5
+    assert len([e for e in t._presence.values() if e.zone == "sala"]) == 1
+
+
+def test_two_bodies_seen_at_once_are_still_two_and_a_third_new_one_is_three():
+    t = OccupancyTracker()
+    for i in range(5):
+        t.update("cam1", "sala", [_obs("1", cx=0.2), _obs("2", cx=0.8)], now=100.0 + i * 0.2)
+    assert _count(t) == 2
+    for i in range(5):     # a third body while the first two are both still seen
+        t.update("cam1", "sala", [_obs("1", cx=0.2), _obs("2", cx=0.8), _obs("3", cx=0.5)], now=101.0 + i * 0.2)
+    assert _count(t) == 3
+
+
+def test_of_two_lost_bodies_the_new_track_takes_the_place_of_the_nearer():
+    t = OccupancyTracker()
+    for i in range(5):
+        t.update("cam1", "sala", [_obs("1", cx=0.2), _obs("2", cx=0.8)], now=100.0 + i * 0.2)
+    t.update("cam1", "sala", [_obs("3", cx=0.78)], now=101.4)     # both lost; one re-detected near the right one
+    people = {e.key: e for e in t._presence.values()}
+    assert set(people) == {"unknown:cam1:1", "unknown:cam1:3"}    # the right-hand person carried on, the left one waits
+    assert _count(t) == 2
+
+
+def test_a_face_nobody_can_place_is_not_a_person_of_its_own():
+    """One body whose poor face reads fall into three unnamed clusters."""
+    t = OccupancyTracker()
+    someone = lambda n: Identity(id=f"guest:{n}", name=None, cls="guest", confidence=0.5, passing=True)
+    now = 100.0
+    for tid, n in (("1", 7), ("2", 8), ("3", 9)):
+        for i in range(8):
+            t.update("cam1", "sala", [_obs(tid, someone(n))], now=now + i * 0.2)
+        now += 2.0
+    assert _count(t) == 1
+    assert all(p["id"] is None and p["class"] == "unknown" for p in t.who_is_here("sala"))
+
+
+def test_a_named_person_the_tracker_renumbers_keeps_the_name_at_the_same_spot():
+    t = OccupancyTracker()
+    for i in range(5):
+        t.update("cam1", "sala", [_obs("1", _david())], now=100.0 + i * 0.2)
+    for i in range(5):     # same spot, new id, no face yet
+        t.update("cam1", "sala", [_obs("2")], now=101.5 + i * 0.2)
+    here = t.who_is_here("sala")
+    assert len(here) == 1 and here[0]["name"] == "David" and here[0].get("assumed")
+    # at another spot it is not presumed to be him: he is still counted once, the new body once
+    t2 = OccupancyTracker()
+    for i in range(5):
+        t2.update("cam1", "sala", [_obs("1", _david(), cx=0.2)], now=100.0 + i * 0.2)
+    for i in range(5):
+        t2.update("cam1", "sala", [_obs("2", cx=0.8)], now=101.5 + i * 0.2)
+    assert sorted(str(p["name"]) for p in t2.who_is_here("sala")) == ["David", "None"]

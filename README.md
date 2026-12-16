@@ -201,6 +201,24 @@ and no readable face keeps the name. It leaves the service as `via: "body"`, wit
 What the proof cannot see: a visitor nobody named has no face to be checked against, so a visitor who looks like a
 member that day is covered only by the score and the lead. Off: `VISION_BODY_BACKEND=null`.
 
+## One person stays one person
+
+The count of people in a room is what tells family from visitors (`nlu/listen` `outsiders`: more unplaced bodies than
+the family has members unplaced), so the ledger must not hold a body twice. Measured on the kitchen before this
+(14 days): four or more people held at once during 33 of 59 occupied hours, in a house of three. Two causes, both in
+`app/occupancy.py`:
+
+- The tracker gives a body a new id within a second or two; the old track's grace (`VISION_LEAVE_GRACE_S`, 6 s) had
+  not run out, so the old entry was not yet pending-left and the new track became one more person, while the old
+  one faded for two minutes. Now a new unresolved track takes the place of an unresolved person the camera lost
+  sight of on that same pass (`_lost_unknown`, the nearest when there are several), and a named person lost that way
+  is rejoined at the same spot (`_adoptable_named_ghost`, provisional like every position adoption).
+- A face nobody can place carried its cluster id into the ledger and was keyed as a person of its own: one body
+  whose poor face fell into three unnamed clusters was three people. The ledger now takes it as unresolved.
+
+Replayed on eight stretches of kept video (old against new ledger, same detections): the old ledger held more people
+than the largest number of bodies in any one frame in 6 of 8, the new one in none; arrivals 27 → 19.
+
 ## A voice names a body
 
 The microphones recognise a member's voice far more often than a camera reads a face (kitchen, 14 days: 2,341
