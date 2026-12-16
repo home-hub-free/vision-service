@@ -16,7 +16,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Query
 
-from .. import body
+from .. import body, heard
 from ..state import bodies, index, tracker, workers
 
 router = APIRouter()
@@ -29,7 +29,7 @@ def occupancy():
 
 @router.get("/body")
 def body_carry():
-    return {"on": body.engine().backend != "null", **bodies.status()}
+    return {"on": body.engine().backend != "null", **bodies.status(), "voice": heard.status()}
 
 
 @router.get("/who_is_here")

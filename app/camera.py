@@ -30,7 +30,7 @@ import threading
 import time
 from typing import Dict, List, Optional
 
-from . import body as body_mod, gpu_yield, hub_push, ingest, zone_presence
+from . import body as body_mod, gpu_yield, heard, hub_push, ingest, zone_presence
 from .config import cfg
 from .highres import make_highres_sampler
 from .hub_client import Camera
@@ -82,6 +82,7 @@ class CameraWorker(threading.Thread):
         self._last_person_ts = time.time()
         self._presence_gated = False
         zone_presence.ensure_started()
+        heard.ensure_started()
 
         # Privacy mode (app/privacy.py): while private the reader never connects, so
         # nothing downstream (stream/record/perception/occupancy) can see the camera.
@@ -350,11 +351,11 @@ class CameraWorker(threading.Thread):
             labelled = ident is not None and ident.cls in ("household", "guest")
             if ident is None or ident.cls == "unknown":
                 need[t.track_id] = "resolve"
-            elif labelled and (self._is_tainted(t.track_id, now) or ident.via == "body"):
+            elif labelled and (self._is_tainted(t.track_id, now) or ident.via != "face"):
                 # Overlap taint: a possible id-swap — force a re-verify (rate-limited to
                 # ~1/s) until a decisive clean read clears it, instead of waiting the full
-                # face_reverify_s cadence. A name the body carried is checked the same way:
-                # it stands until a face can be read, and the face has the last word.
+                # face_reverify_s cadence. A name the body carried or a voice gave is checked
+                # the same way: it stands until a face can be read, and the face has the last word.
                 if now - self._ident_ts.get(t.track_id, 0.0) >= _TAINT_RECHECK_S:
                     need[t.track_id] = "recheck"
             elif (cfg.face_reverify_s > 0 and labelled
@@ -409,16 +410,19 @@ class CameraWorker(threading.Thread):
                     # taint on this track — the swap suspicion is resolved.
                     self._clear_taint(t.track_id)
                     faced[t.track_id] = ident
+                    if ident.via == "voice":
+                        heard.count("agreed" if fresh.id == ident.id else "disagreed")
                     if fresh.id != ident.id:
                         print(f"[vision] cam {self.cam.id} track {t.track_id} relabelled "
                               f"{ident.name or ident.id} -> {fresh.name or fresh.id} "
-                              f"({'the face overrules the body' if ident.via == 'body' else 'id-switch heal'})",
+                              f"({'id-switch heal' if ident.via == 'face' else 'the face overrules the ' + ident.via})",
                               flush=True)
-                    if fresh.id != ident.id or ident.via == "body":
-                        ident = fresh  # a body-carried name the face confirms is the face's from here on
+                    if fresh.id != ident.id or ident.via != "face":
+                        ident = fresh  # a carried or heard name the face confirms is the face's from here on
                         self._idents[t.track_id] = fresh
             idents[t.track_id] = ident
         self._carry_bodies(frame, tracks, idents, faced, now)
+        self._name_by_voice(tracks, idents, now)
         self._dedupe_household(idents)
         labels: Dict[str, str] = {}
         observations: List[Observation] = []
@@ -572,7 +576,7 @@ class CameraWorker(threading.Thread):
             since = now - self._body_ts.get(tid, 0.0)
             if tid in faced:
                 jobs.append((t, "faced"))
-            elif ident.placed and ident.via == "face" and since >= cfg.body_learn_s:
+            elif ident.placed and ident.via in ("face", "voice") and since >= cfg.body_learn_s:
                 jobs.append((t, "learn"))
             elif not ident.placed and since >= cfg.body_try_s:
                 jobs.append((t, "name"))
@@ -590,7 +594,7 @@ class CameraWorker(threading.Thread):
             self._body_ts[tid] = now
             if why == "faced":
                 was = faced[tid]
-                if was is not None and was.via == "body" and was.id != ident.id:
+                if was is not None and was.via != "face" and was.id != ident.id:
                     bodies.forget(was.id, look)
                 bodies.confirm(ident, look, now)
             elif why == "learn":
@@ -602,6 +606,36 @@ class CameraWorker(threading.Thread):
                           f"({carried.name or carried.id})", flush=True)
                     idents[tid] = self._idents[tid] = carried
                     self._ident_ts[tid] = now
+
+    def _name_by_voice(self, tracks, idents: Dict[str, Identity], now: float) -> None:
+        """A voice names a body (app/heard.py): this frame holds exactly one body nobody could
+        place, the room's record holds no second one, and exactly one member was just heard
+        here whom no camera places anywhere. Then the body is theirs."""
+        if not cfg.voice_names:
+            return
+        unplaced = [t for t in tracks if not idents[t.track_id].placed]
+        if len(unplaced) != 1 or self._is_tainted(unplaced[0].track_id, now):
+            return
+        heard_now = heard.fresh(self.cam.zone, now)
+        if not heard_now:
+            return
+        everyone = tracker.who_is_here()
+        if sum(1 for p in everyone if p.get("zone") == self.cam.zone and not p.get("id")
+               and not p.get("pending_left")) > 1:
+            return  # a second body the cameras cannot place was here a moment ago
+        placed = {str(p["id"]).lower() for p in everyone if p.get("id")}
+        placed |= {i.id.lower() for i in idents.values() if i.placed and i.id}
+        who = heard.name_for(len(unplaced), heard_now, placed)
+        if who is None:
+            return
+        tid = unplaced[0].track_id
+        # On the same scale as a body-carried name: under any face match.
+        named = Identity(id=who["id"], name=who["name"], cls="household", via="voice",
+                         confidence=round(min(0.65, 0.4 + 0.25 * who["confidence"]), 3))
+        idents[tid] = self._idents[tid] = named
+        self._ident_ts[tid] = now
+        heard.count("named")
+        print(f"[vision] cam {self.cam.id} track {tid} named by voice ({named.name or named.id})", flush=True)
 
     def _dedupe_household(self, idents: Dict[str, Identity]) -> None:
         """One member cannot be two people in one frame: when several live tracks carry

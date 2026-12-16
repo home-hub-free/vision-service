@@ -57,7 +57,9 @@ SPEED_EMA_ALPHA = 0.4
 @dataclass
 class Identity:
     """Resolves to the SAME shape voice fills (AgentUserContext), via:"face" (§4.4), or
-    via:"body" when the look of the body carried a name a face gave earlier (app/body.py)."""
+    via:"body" when the look of the body carried a name given earlier (app/body.py), or
+    via:"voice" when the one unplaced body in a room took the name of the one member heard
+    there (app/heard.py)."""
     id: Optional[str]            # users.id | "guest:<n>" | None
     name: Optional[str]
     cls: str                     # "household" | "guest" | "unknown"

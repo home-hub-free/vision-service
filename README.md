@@ -45,7 +45,7 @@ curl -s http://127.0.0.1:8130/health     # liveness + backend + camera summary
 | `GET /stream/{cam}` · `/stream/{cam}/raw` · `/snapshot/{cam}` | live view (annotated / raw) — the dashboard views HERE, never the cam |
 | `GET /hls/{cam}/live.m3u8` | HLS playback (recorder output) |
 | `GET /occupancy` · `/who_is_here?zone=` | the world-model snapshot (pull) |
-| `GET /body` | **the body carry**: whether it names yet and from which score, and its record against faces (numbers only) |
+| `GET /body` | **the body carry**: whether it names yet and from which score, and its record against faces; under `voice`, how many bodies a voice named and how often a face then agreed (numbers only) |
 | `GET /history/who-came-by` · `/history/events` · `/history/segment` | answerable history from the event index (never video) |
 | `GET /room/{zone}/look` · `/room/{zone}` · `/room` · `/room/{zone}/history?minutes=` | **room reading**: look NOW on demand / the last fresh look / all rooms / the looks taken (words only) |
 | `GET /stays?since=&until=&zone=&person=` | **stays**: who was where doing what, from when to when (the looks joined; default the last 24 h) |
@@ -200,6 +200,21 @@ and no readable face keeps the name. It leaves the service as `via: "body"`, wit
 
 What the proof cannot see: a visitor nobody named has no face to be checked against, so a visitor who looks like a
 member that day is covered only by the score and the lead. Off: `VISION_BODY_BACKEND=null`.
+
+## A voice names a body
+
+The microphones recognise a member's voice far more often than a camera reads a face (kitchen, 14 days: 2,341
+recognised utterances against 1,133 named face readings), and cannot say which body spoke. `app/heard.py` reads who
+was just heard in each room from the hub (`GET /voice-presence`, every 2 s; an id, a name, a confidence, a time) and
+`camera._name_by_voice` gives the name to a body only when there is no guess in it: this frame holds exactly one body
+nobody could place, the room's record holds no second one, and exactly one member was heard there within 15 s
+(`VISION_VOICE_FRESH_S`) whom no camera places in any room. The body leaves the service as `via: "voice"`, with a
+confidence under any face match, and the body memory learns its look, so the name stays after they stop talking.
+
+A track named by voice is checked against its face once a second, like a body-carried name; a face that disagrees
+replaces the name and takes back the look the voice taught. `GET /body` → `voice` counts the bodies named and how
+often a face then agreed or disagreed (`data/voicenames.json`). What it cannot see: a member speaking from out of the
+camera's view while one other person stands in it. Off: `VISION_VOICE_NAMES=off`.
 
 ## Camera profile photos and passing faces
 

@@ -383,6 +383,14 @@ class Config:
     # The smallest box (its height, in pixels of the frame) whose look is read.
     body_min_px: int = field(default_factory=lambda: _i("VISION_BODY_MIN_PX", 96))
 
+    # ── a voice names a body (app/heard.py) ──────────────────────────────────
+    # One body the cameras cannot place, one member just heard in the room: the body is theirs.
+    voice_names: bool = field(default_factory=lambda: _b("VISION_VOICE_NAMES", True))
+    # How old a recognised voice may be and still name a body, and how often the hub is asked.
+    voice_fresh_s: float = field(default_factory=lambda: _f("VISION_VOICE_FRESH_S", 15.0))
+    voice_poll_s: float = field(default_factory=lambda: _f("VISION_VOICE_POLL_S", 2.0))
+    voice_record_file: str = field(default_factory=lambda: os.getenv("VISION_VOICE_RECORD_FILE", os.path.join(DATA, "voicenames.json")))
+
     # ── gallery + guests (§4.3 / §11.6 / §11.7 — biometrics stay on the box) ─
     gallery_db: str = field(default_factory=lambda: os.getenv("VISION_GALLERY_DB", os.path.join(DATA, "gallery.db")))
     index_db: str = field(default_factory=lambda: os.getenv("VISION_INDEX_DB", os.path.join(DATA, "index.db")))
