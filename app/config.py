@@ -117,7 +117,7 @@ class Config:
     hub_push_enabled: bool = field(default_factory=lambda: _b("VISION_HUB_PUSH_ENABLED", True))
 
     # ── perception backends (§4.2, §11.1/§11.2 — the GPU/ROCm decisions) ─────
-    # person/track: "null" (no detection) | "ultralytics" (YOLO+ByteTrack).
+    # person/track: "null" (no detection) | "ultralytics" (YOLO + tracker).
     # face: "null" (no ID) | "insightface" (SCRFD detect + ArcFace embed).
     # DECISION (§11.2): onnxruntime-ROCm vs torch-ROCm runtime — selected inside the
     # backend module; default install runs CPU/null so nothing is blocked on ROCm.
@@ -318,7 +318,7 @@ class Config:
     adopt_block_s: float = field(default_factory=lambda: _f("VISION_ADOPT_BLOCK_S", 60.0))
     # Overlap taint (the "2 people cross → drop assumptions" rule): two person boxes
     # overlapping past overlap_taint_iou taint BOTH tracks — force-reverify their cached
-    # labels (heals a ByteTrack id-swap in ~1s instead of waiting face_reverify_s) and
+    # labels (heals a tracker id-swap in ~1s instead of waiting face_reverify_s) and
     # bar them from ghost adoption. Taint clears on a decisive recheck or after
     # taint_max_s with no further overlap.
     overlap_taint_iou: float = field(default_factory=lambda: _f("VISION_OVERLAP_TAINT_IOU", 0.35))

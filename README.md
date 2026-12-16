@@ -17,7 +17,7 @@ events and a queryable snapshot do.
 
 ```
 camera ──MJPEG / RTSP──► vision-service ──► occupancy/identity world-model
-                          decode → YOLO person → ByteTrack         │
+                          decode → YOLO person → tracker           │
                           → SCRFD face → ArcFace embed             ├─► MQTT (homehub/<zone>/<cam>/person|occupancy, meta.identity) → memory
                           → match gallery {household, guest}       ├─► hub POST /perception (the per-zone digest in GET /state `rooms`)
                           → recording + retention + event index    ├─► dashboard: annotated stream + who is here + enroll + guests + recordings
@@ -218,6 +218,14 @@ the family has members unplaced), so the ledger must not hold a body twice. Meas
 
 Replayed on eight stretches of kept video (old against new ledger, same detections): the old ledger held more people
 than the largest number of bodies in any one frame in 6 of 8, the new one in none; arrivals 27 → 19.
+
+The tracker under the ledger is the one named in `app/perception.py` (`TRACKER`, ultralytics' TrackTrack): on eleven
+stretches it gave 73 ids to 24 bodies, and it follows a body from one pass to the next, so it loses people when the
+passes are far apart (3 in 100 clear bodies unfollowed at 0.2 s steps, 50 in 100 at 0.8 s). `GET /occupancy` shows each
+camera's `pace`: the step between passes with a body in frame (`p50_ms`, `p95_ms`, the share `over_500ms`).
+
+Still open: a person the camera loses for more than `VISION_LEAVE_GRACE_S` before their arrival was said (the first
+`VISION_IDENTIFY_SETTLE_S`, 8 s) is forgotten, and the arrival is said late.
 
 ## A voice names a body
 

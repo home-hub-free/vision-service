@@ -15,16 +15,17 @@ Why split them: the ESP32-CAM's MJPEG server is single-consumer and needs a cons
 that drains continuously. If the reader pauses to run inference (YOLO + SCRFD/ArcFace,
 hundreds of ms), the camera's send blocks, the sensor pipeline stalls, the read times
 out (>10s), and the worker drops into a multi-second reconnect backoff — which
-collapsed the effective frame rate to ~0.25 fps and broke ByteTrack continuity /
+collapsed the effective frame rate to ~0.25 fps and broke the tracker's continuity /
 occupancy. Keeping the reader free of inference keeps the camera streaming.
 
 Two FPS budgets keep the GPU honest (§11.1): every frame is relayed for the live view
 (cheap), but the perception pipeline runs at `detect_fps`, and face-embed is gated on
-NEW/unmatched tracks — we embed a face once per person, not per frame (ByteTrack ids
+NEW/unmatched tracks — we embed a face once per person, not per frame (tracker ids
 make that possible). Frames never leave the box; only the digested edges leave here.
 """
 from __future__ import annotations
 
+import collections
 import contextlib
 import threading
 import time
@@ -46,9 +47,21 @@ from .state import bodies, gallery, index, privacy, tracker
 
 # SMART_FACE_ID overlap taint: a tainted track's cached label is force-reverified this
 # often (rate-limit so a persistent overlap doesn't re-embed every single frame) until a
-# decisive clean read clears the taint — ~1/s heals a ByteTrack id-swap far faster than
+# decisive clean read clears the taint — ~1/s heals a tracker id-swap far faster than
 # waiting the full face_reverify_s cadence.
 _TAINT_RECHECK_S = 1.0
+
+
+def pace_of(steps: list) -> dict:
+    """The seconds between detector passes with a body in frame, summed up: how many, the
+    middle one, the slow end, and the share over half a second (measured on kept video:
+    the tracker leaves 3 in 100 clear bodies unfollowed at 0.2 s steps, 50 in 100 at 0.8 s)."""
+    if not steps:
+        return {"n": 0}
+    xs = sorted(steps)
+    at = lambda q: round(xs[min(len(xs) - 1, int(q * len(xs)))] * 1000)
+    return {"n": len(xs), "p50_ms": at(0.5), "p95_ms": at(0.95),
+            "over_500ms": round(sum(1 for x in xs if x > 0.5) / len(xs), 3)}
 
 
 class CameraWorker(threading.Thread):
@@ -134,6 +147,12 @@ class CameraWorker(threading.Thread):
         # track_id -> when its body's look was last read (app/body.py); pruned alongside _idents.
         self._body_ts: Dict[str, float] = {}
         self._last_pipeline = 0.0
+        # How often the tracker is really fed while a body is in frame (`pace`, in status):
+        # the seconds between one detector pass and the next, kept for the last 600 passes
+        # that saw a body. The tracker follows a body from pass to pass, so a slow step
+        # (the face step on CPU, a blocked thread) is where it loses people.
+        self._pass_last = 0.0
+        self._pace: collections.deque = collections.deque(maxlen=600)
         # T0/T1 digest cadence: pose sub-sampling counter (§3 cost-gate lever) and the
         # occupied-zone heartbeat push clock (§2 — activity changes with no salient
         # edge still reach the hub within digest_heartbeat_s, never per-frame).
@@ -322,6 +341,9 @@ class CameraWorker(threading.Thread):
         tracks = self.detector.detect_and_track(frame)
         if tracks:
             self._last_person_ts = now  # presence-gate self-hold: vision sees someone here
+            if 0 < now - self._pass_last < 30:
+                self._pace.append(now - self._pass_last)
+        self._pass_last = now
         frame_w = int(frame.shape[1])
         frame_h = int(frame.shape[0])
         # SMART_FACE_ID: recompute overlap taint for this pass BEFORE deciding rechecks —
@@ -392,7 +414,7 @@ class CameraWorker(threading.Thread):
                 self._idents[t.track_id] = ident
                 self._ident_ts[t.track_id] = now
             elif mode == "recheck":
-                # Heal tracker id-switches: when two people cross, ByteTrack can swap
+                # Heal tracker id-switches: when two people cross, the tracker can swap
                 # their track ids — each then wears the OTHER's cached label for the
                 # track's whole life. Periodically re-embed and, only on a decisive
                 # fresh match (recheck is side-effect-free and margin-gated), replace
@@ -734,6 +756,7 @@ class CameraWorker(threading.Thread):
             "records": self.recorder.mode != "off",
             "privacy": self.is_private(),
             "highres": self.highres.status() if self.highres else None,
+            "pace": pace_of(list(self._pace)),
             "onvif": caps,
             "events_attached": self.events_attached,
             "motion_active": self.motion_active if self.events_attached else None,

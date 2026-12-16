@@ -3,7 +3,7 @@
 This is where most of CAMERA_VISION_PLAN §11's "things to figure out" live, so the
 module is built as a clean SEAM with a runnable null default:
 
-  * `Detector.detect_and_track(frame) -> [DetectedTrack]` — YOLO person + ByteTrack
+  * `Detector.detect_and_track(frame) -> [DetectedTrack]` — YOLO person + tracker
     (§4.2). NullDetector returns [] → the service still streams/records.
   * `FaceEngine.embed(frame, bbox) -> [float] | None` — SCRFD detect + ArcFace embed
     inside a person box (§4.2). NullFaceEngine returns None → presence without ID.
@@ -249,8 +249,12 @@ class NullDetector:
 
 
 class _UltralyticsDetector:
-    """YOLO person-detect + ByteTrack (ultralytics). Person class only, low input res
-    (§4.2 / §11.1). Lazy-loaded; raises on import failure so the factory falls back."""
+    """YOLO person-detect + tracker (ultralytics, `TRACKER`). Person class only, low input
+    res (§4.2 / §11.1). Lazy-loaded; raises on import failure so the factory falls back."""
+
+    # The tracker is named here, not left to the library's default: the default changed
+    # under us with a library update, and the ledger's timings rest on how this one behaves.
+    TRACKER = "tracktrack.yaml"
 
     backend = "ultralytics"
 
@@ -263,8 +267,8 @@ class _UltralyticsDetector:
         print(f"[vision] ultralytics {model} on {self.device}", flush=True)
 
     def detect_and_track(self, frame) -> List[DetectedTrack]:
-        # persist=True keeps ByteTrack ids stable across frames; classes=[0] = person.
-        res = self._yolo.track(frame, persist=True, classes=[0], imgsz=self.imgsz,
+        # persist=True keeps the tracker's ids across frames; classes=[0] = person.
+        res = self._yolo.track(frame, persist=True, tracker=self.TRACKER, classes=[0], imgsz=self.imgsz,
                                conf=cfg.person_conf, device=self.device, verbose=False)
         out: List[DetectedTrack] = []
         if not res:
@@ -365,7 +369,7 @@ def match_poses_to_tracks(poses: List[Tuple[Keypoints, BBox]],
                           tracks: List[DetectedTrack],
                           min_iou: float = 0.3) -> dict:
     """track_id → keypoints, by best bbox IoU (pose detections carry no track ids —
-    the detect model owns ByteTrack; pose is a separate same-cadence pass). Greedy: each
+    the detect model owns the tracker; pose is a separate same-cadence pass). Greedy: each
     pose goes to its best-overlapping track; a track keeps its best-IoU pose."""
     best: dict = {}
     for kps, pbox in poses:
@@ -421,7 +425,7 @@ class NullPoseEngine:
 
 class _UltralyticsPose:
     """yolov8n-pose on the SAME ultralytics runtime as detect (§3). Plain predict —
-    no tracking (ByteTrack ids stay owned by the detect model; poses are matched to
+    no tracking (tracker ids stay owned by the detect model; poses are matched to
     tracks by IoU). Lazy; raises on import failure so the factory falls back."""
 
     backend = "ultralytics"

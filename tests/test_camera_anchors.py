@@ -126,3 +126,10 @@ def test_a_named_guest_is_a_guest_from_the_first_sighting_and_members_are_never_
     again = g.resolve(_vec(5), JPEG)
     assert again.placed and again.name == "Lupita"
     assert g.resolve(_look(1, 12), JPEG).placed
+
+
+def test_pace_sums_up_the_steps_between_passes():
+    from app.camera import pace_of
+    assert pace_of([]) == {"n": 0}
+    got = pace_of([0.2] * 8 + [0.7, 0.9])
+    assert got == {"n": 10, "p50_ms": 200, "p95_ms": 900, "over_500ms": 0.2}
