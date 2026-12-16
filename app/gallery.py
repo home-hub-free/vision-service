@@ -1202,6 +1202,14 @@ class Gallery:
             finally:
                 conn.close()
 
+    def _guest_name(self, guest_id: str) -> Optional[str]:
+        conn = self._db()
+        try:
+            row = conn.execute("SELECT name FROM guests WHERE guest_id=?", (guest_id,)).fetchone()
+            return row[0] if row else None
+        finally:
+            conn.close()
+
     def name_guest(self, guest_id: str, name: str) -> bool:
         """Name a recurring guest WITHOUT promoting to household (stays class:guest)."""
         with _lock:
@@ -1586,6 +1594,14 @@ class Gallery:
         # reinforces on confident household matches. So we also (gated) reinforce the
         # member's gallery with the live embedding, letting the household centroid
         # converge on the look this camera actually sees.
+        if promoted is not None and promoted.startswith("guest:"):
+            # The cluster was merged into a visitor a person named (merge_guests): it answers
+            # as that visitor, never as a member of the household.
+            dname = self._guest_name(promoted)
+            self._capture("promoted", emb, thumb, thumb_box, resolved_id=promoted,
+                          cluster_id=gid, score=cscore)
+            return Identity(id=promoted, name=dname, cls="guest", passing=dname is None,
+                            confidence=min(0.6, 0.3 + 0.05 * sightings))
         if promoted is not None:
             # The promotion may only speak (and teach) when the LIVE face isn't
             # ambiguous BETWEEN members: the promoted member must beat every other
@@ -1651,10 +1667,10 @@ class Gallery:
         # before", not "this is verified David". A consumer stays polite/cautious.
         self._capture("cluster", emb, thumb, thumb_box, resolved_id=gid,
                       cluster_id=gid, score=cscore)
-        # A face that resembles nobody and has not come back is "someone", not a visitor:
-        # most are a family member on a frame too far or too angled to read (a 3-person house
-        # minted ~40 one-sighting "guests" a day). It becomes a guest when it is named or
-        # has been seen guest_min_sightings times.
-        return Identity(id=gid, name=gname, cls="guest",
-                        passing=gname is None and sightings < cfg.guest_min_sightings,
+        # A face nobody has named is "someone", not a visitor, however often it comes back:
+        # most are a family member on a frame too far or too angled to read (counted over 14
+        # days in a 3-person house: 64 of 83 visitor events came from such faces, one of them
+        # scoring 0.49 against a member's own photos). A visitor is a guest a person named;
+        # a body too many in the room is the listener's count (nlu/listen `outsiders`).
+        return Identity(id=gid, name=gname, cls="guest", passing=gname is None,
                         confidence=min(0.6, 0.3 + 0.05 * sightings))

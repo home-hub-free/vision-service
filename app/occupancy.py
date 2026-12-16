@@ -62,8 +62,8 @@ class Identity:
     cls: str                     # "household" | "guest" | "unknown"
     confidence: float
     via: str = "face"
-    # A face the gallery could not place: a cluster seen too few times to be a visitor the
-    # house knows, or a member's own cluster on a frame too poor to carry their name. Inside
+    # A face the gallery could not place: a cluster nobody has named, or a member's own
+    # cluster on a frame too poor to carry their name. Inside
     # the service it keeps its cluster id and class (the track stays resolved, so the camera
     # does not embed it again every frame); everything that LEAVES the service (the hub's
     # room picture, edges, the event index, the overlay) reports it as "someone".
@@ -368,7 +368,7 @@ class OccupancyTracker:
             # skip entered, and announce only what's NEW — the identity.
             entry.announced = True
             entry.first_seen = continued.first_seen
-            if entry.identity.cls != "unknown":
+            if entry.identity.placed:        # a face nobody can place announces nothing new
                 edges.append(self._identify_edge(entry, now))
             return key
         self._try_announce(entry, edges, now)

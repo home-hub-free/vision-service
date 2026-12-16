@@ -1,4 +1,5 @@
 """Room reading: the last fresh look, the line Catalina reads, the hub's plain-words form, on-demand looks."""
+import json
 import re
 
 from app import roomread as R
@@ -73,3 +74,65 @@ def test_on_demand_look_reads_once_reuses_a_recent_look_and_skips_an_empty_or_pr
     assert R.look_now("sala", now=1000) == {"zone": "sala", "looked": False, "why": "nobody seen", "now": None}
     assert R.look_now("cuarto", now=1000)["why"] == "private" and R.look_now("patio", now=1000)["why"] == "no camera"
     assert calls == ["cocina"]
+
+
+# ── stays: the looks of an occupied stretch, in ten-minute blocks, each with its looks' clear majority ──
+def _look(ts, kind, who=("david",), others=0, que="pica verdura", zone="cocina"):
+    return {"ts": ts, "zone": zone, "que_pasa": que, "juntos": False, "ritmo": "normal", "people": len(who) + others,
+            "kind": kind, "who": list(who), "others": others}
+
+
+def test_a_block_takes_the_activity_most_of_its_looks_name():
+    looks = [_look(60 * i, k) for i, k in enumerate(["cocinando", "otra", "cocinando", "descansando", "cocinando", "cocinando"])]
+    [stay] = R.stays_of(looks)
+    assert (stay["zone"], stay["kind"], stay["from"], stay["to"], stay["looks"]) == ("cocina", "cocinando", 0, 300, 6)
+    assert stay["who"] == ["david"] and stay["says"] == "pica verdura"
+
+
+def test_no_clear_majority_keeps_the_stay_without_an_activity():
+    mixed = [_look(60 * i, k) for i, k in enumerate(["cocinando", "comiendo", "descansando", "cocinando", "comiendo"])]
+    assert [s["kind"] for s in R.stays_of(mixed)] == [None]
+    short = [_look(0, "cocinando"), _look(60, "cocinando")]                 # two looks are not a stay's worth
+    assert [s["kind"] for s in R.stays_of(short)] == [None]
+    other = [_look(60 * i, "otra") for i in range(5)]                        # «otra» never names a stay
+    assert [s["kind"] for s in R.stays_of(other)] == [None]
+
+
+def test_a_change_of_activity_and_an_empty_room_each_start_a_new_stay():
+    cook = [_look(60 * i, "cocinando") for i in range(10)]
+    eat = [_look(600 + 60 * i, "comiendo", who=("ana", "david")) for i in range(10)]
+    later = [_look(5000 + 60 * i, "limpiando", who=(), others=1) for i in range(4)]
+    stays = R.stays_of(later + eat + cook)
+    assert [(s["kind"], s["from"], s["to"]) for s in stays] == [("cocinando", 0, 540), ("comiendo", 600, 1140), ("limpiando", 5000, 5180)]
+    assert stays[1]["who"] == ["ana", "david"] and (stays[2]["who"], stays[2]["others"]) == ([], 1)
+
+
+def test_neighbouring_blocks_with_the_same_activity_are_one_stay_and_rooms_do_not_mix():
+    long = [_look(60 * i, "cocinando") for i in range(25)]
+    desk = [_look(60 * i, "trabajando", zone="oficina") for i in range(5)]
+    stays = R.stays_of(long + desk + [_look(90, "cocinando", que="nadie")])
+    assert [(s["zone"], s["kind"], s["looks"]) for s in stays] == [("cocina", "cocinando", 25), ("oficina", "trabajando", 5)]
+
+
+def test_the_store_keeps_what_a_stay_is_built_from(tmp_path):
+    st = R.ReadingStore(str(tmp_path / "r.db"))
+    st.add(_look(100.0, "cocinando", who=("ana",), others=1), cam="c1", secs=0.7)
+    st.add({"ts": 160.0, "zone": "sala", "que_pasa": "ven la tele", "juntos": True, "ritmo": "quieto", "people": 2})
+    got = st.since(None, 0)
+    assert [(r["zone"], r["kind"], r["who"], r["others"]) for r in got] == [("cocina", "cocinando", ["ana"], 1), ("sala", None, [], 0)]
+    assert st.since("cocina", 0, until=120.0)[0]["kind"] == "cocinando" and st.since("sala", 0, until=120.0) == []
+
+
+def test_a_look_that_names_no_listed_activity_or_sees_nobody_has_no_kind(monkeypatch):
+    def answer(payload):
+        class Resp:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return json.dumps({"choices": [{"message": {"content": json.dumps(payload)}}]}).encode()
+        return lambda req, timeout=0: Resp()
+    monkeypatch.setattr(R.cfg, "room_read_url", "http://x")
+    monkeypatch.setattr(R.urllib.request, "urlopen", answer({"que_pasa": "pican verdura.", "actividad": "cocinando", "juntos": False, "ritmo": "normal"}))
+    assert R.look("cocina", b"\xff\xd8\xff\xd9")["kind"] == "cocinando"
+    monkeypatch.setattr(R.urllib.request, "urlopen", answer({"que_pasa": "nadie", "actividad": "cocinando", "juntos": False, "ritmo": "quieto"}))
+    assert R.look("cocina", b"\xff\xd8\xff\xd9")["kind"] is None
+    assert "cocinando, comiendo, limpiando, trabajando, descansando u otra" in R.prompt_for("cocina")

@@ -235,12 +235,20 @@ class Config:
     # (nlu/gemma.py lists them). A look is a picture and never repeats, so it goes to the place kept for that: 4.
     # -1 = name none (the server then takes whichever place was used least, pushing out its instructions).
     room_read_slot: int = field(default_factory=lambda: _i("VISION_ROOM_READ_SLOT", -1))
-    # Background looks per occupied room, every N seconds. 0 = none: looks happen only on demand
-    # (GET /room/{zone}/look), the default.
-    room_read_interval_s: float = field(default_factory=lambda: _f("VISION_ROOM_READ_INTERVAL_S", 0.0))
+    # Background looks per occupied room, every N seconds: what the stays are built from. 0 = none:
+    # looks happen only on demand (GET /room/{zone}/look), and no stay is kept.
+    room_read_interval_s: float = field(default_factory=lambda: _f("VISION_ROOM_READ_INTERVAL_S", 60.0))
     # A look older than this is not the room's state.
     room_read_stale_s: float = field(default_factory=lambda: _f("VISION_ROOM_READ_STALE_S", 120.0))
-    room_read_keep_days: float = field(default_factory=lambda: _f("VISION_ROOM_READ_KEEP_DAYS", 30.0))
+    # The looks are kept as long as the pattern finder looks back (eight weeks) and a little more.
+    room_read_keep_days: float = field(default_factory=lambda: _f("VISION_ROOM_READ_KEEP_DAYS", 70.0))
+    # Stays (roomread.stays_of): looks within `gap` are one stretch of a room in use; a stretch is cut
+    # into blocks of `block`; a block takes the activity that at least `min_looks` looks and `share`
+    # of its looks name. Measured 2026-12-16: 22 of 22 blocks agree between their two halves.
+    stay_gap_s: float = field(default_factory=lambda: _f("VISION_STAY_GAP_S", 180.0))
+    stay_block_s: float = field(default_factory=lambda: _f("VISION_STAY_BLOCK_S", 600.0))
+    stay_min_looks: int = field(default_factory=lambda: _i("VISION_STAY_MIN_LOOKS", 3))
+    stay_share: float = field(default_factory=lambda: _f("VISION_STAY_SHARE", 0.6))
 
     # ── T1 posture: pose → body state (plan §3 — CPU, motion-gated, cost-gated) ─
     # "null" ships the tier dark; "ultralytics" runs yolov8n-pose on the SAME cadence

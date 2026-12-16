@@ -3,7 +3,7 @@ title: vision-service
 summary: Local-first camera perception (:8130) — MJPEG/RTSP readers → person/face → occupancy/identity world-model for the house, plus the on-demand room reading; run, endpoints, contracts, adding a camera.
 status: LIVE
 owner: vision-service
-updated: 2026-11-30
+updated: 2026-12-16
 tags: [vision, camera, perception, python]
 ---
 
@@ -47,6 +47,7 @@ curl -s http://127.0.0.1:8130/health     # liveness + backend + camera summary
 | `GET /occupancy` · `/who_is_here?zone=` | the world-model snapshot (pull) |
 | `GET /history/who-came-by` · `/history/events` · `/history/segment` | answerable history from the event index (never video) |
 | `GET /room/{zone}/look` · `/room/{zone}` · `/room` · `/room/{zone}/history?minutes=` | **room reading**: look NOW on demand / the last fresh look / all rooms / the looks taken (words only) |
+| `GET /stays?since=&until=&zone=&person=` | **stays**: who was where doing what, from when to when (the looks joined; default the last 24 h) |
 | `POST /faces/enroll` · `/faces/forget` · `GET /faces/profiles` | Face-ID enrollment (dashboard, bearer-auth) |
 | `GET /people` · `GET /faces/thumb/{id}` | every labelled person (household + default-id'd guests) + their captured face |
 | `POST /guests/{id}/name` · `/guests/{id}/promote` · `/merge` · `/reject` · `DELETE /guests/{id}` | admin labels a person / links to a member (bearer-auth) |
@@ -57,19 +58,34 @@ curl -s http://127.0.0.1:8130/health     # liveness + backend + camera summary
 | `GET/POST /privacy` · `/ptz/{cam}/*` · `/imaging/{cam}` · `/camctl/{cam}` | camera privacy mode, pan/tilt, image settings, capabilities |
 
 **Room reading (`app/roomread.py`):** the house reads the room, it does not describe it.
-On demand only (`GET /room/{zone}/look`), one frame of a room goes to the house's own local model
+On demand (`GET /room/{zone}/look`) and once a minute while a room has people, one frame of a room goes to the house's own local model
 (the live Gemma with its vision file, `VISION_ROOM_READ_URL`, normally `http://127.0.0.1:8083`;
 no second model) and comes back as a small reading in the model's own words: `que_pasa` (eight
-words at most), `juntos`, `ritmo`. Skipped when nobody is seen, the camera is private, or the room
+words at most), `actividad` (one word from `roomread.KINDS`, every option written in the prompt),
+`juntos`, `ritmo`. Skipped when nobody is seen, the camera is private, or the room
 has no IP camera; a look younger than 15 s is reused. Callers: the listen service when it gathers
 facts for a decision (`nlu/listen/engine.py` `room_look`) and the house's brain when a question
 needs it (the harness's `room_look` tool, `harness/src/house.ts`). A look younger than
 `VISION_ROOM_READ_STALE_S` (120) also rides the hub digest as `activity_hint`, with the rule
 table (`app/actions.py`) as the fallback. Looks are kept in `data/roomread.db`; frames are never
-stored by it and never leave the box. There is no timer: `VISION_ROOM_READ_INTERVAL_S` (default 0)
-turns background looks on. Do not force the answer into a list with a grammar: the model is not
+stored by it and never leave the box. The timer is `VISION_ROOM_READ_INTERVAL_S` (60; 0 = looks on
+demand only, and no stays). Do not force the answer into a list with a grammar alone: the model is not
 shown a grammar's options and bends its answer to the nearest allowed word (measured: a street
-photo read "cocinando o limpiando").
+photo read "cocinando o limpiando"); every option must also be written in the prompt.
+
+**Stays (`roomread.stays_of`, `GET /stays`):** who was where doing what, from when to when; what the night
+pattern finder reads (`nlu/dream/jobs/patterns.py`, source `stays`). One look's activity word is weak: read
+again a minute later it is the same in 36 of 60 pairs of kitchen frames (2026-12-16; 24 of 60 with «cuidando al
+bebé» and «conviviendo» in the list, which are true while cooking; 35 of 60 with «de paso»). So the looks of
+a room in use (no gap over `VISION_STAY_GAP_S`, 180) are cut into blocks of `VISION_STAY_BLOCK_S` (600), and a
+block takes the activity that at least `VISION_STAY_MIN_LOOKS` (3) looks and `VISION_STAY_SHARE` (0.6) of its
+looks name; «otra» never wins. Measured on 30 ten-minute blocks: 23 had a clear majority, and where both halves
+of a block had one they agreed 22 times of 22. A block with no clear majority is a stay with `kind: null` (who,
+where, when and the model's words, no activity). Neighbouring blocks with the same activity are one stay. `who` =
+the members the cameras named during it, `others` = the most unnamed people seen at once. A stay is the room's
+activity with the people in it: two people doing different things read as one. Stays are derived from the kept
+looks at each read (`VISION_ROOM_READ_KEEP_DAYS`, 70), so a change of the rule re-reads the past. Measured on
+the kitchen only; the list of activities has not been tried on another room.
 
 **Label everyone by default + surface faces:** every detected person is
 auto-labelled with a stable id (`guest:N`) + a friendly "Person N" label + a captured
@@ -164,7 +180,9 @@ answer means it is not offered again). A candidate is judged against the **enrol
 `GET /faces/{user}/camera-anchors` lists them, `DELETE /faces/camera-anchors/{id}` takes one back out.
 
 **Passing faces.** A face the gallery cannot place leaves the service as "someone" (`Identity.passing`, class
-`unknown`, no id): an unnamed cluster seen fewer than `VISION_GUEST_MIN_SIGHTINGS` times, and a member's own
-cluster on a frame too poor to carry their name. Inside the service the track keeps its cluster id, so the camera does
-not embed it again every frame. A visitor is a named guest or a face that has come back.
+`unknown`, no id): a cluster nobody has named, however often it is seen, and a member's own cluster on a frame too
+poor to carry their name. Inside the service the track keeps its cluster id, so the camera does not embed it again
+every frame. A visitor is a guest a person named; a cluster merged into a named guest answers as that guest. An
+unnamed person too many in a room is counted by the listener (`nlu/listen` `outsiders`), not decided here.
+`VISION_GUEST_MIN_SIGHTINGS` only decides which unnamed faces the review queue shows.
 

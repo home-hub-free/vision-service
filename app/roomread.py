@@ -13,11 +13,20 @@ into the nearest allowed word (a street photo read "cocinando o limpiando"; aske
 same model said "caminan por la calle"). The reader is an LLM; a short true phrase serves it
 better than a category chosen by us. Every option the answer may use is in the prompt.
 
-A background look every `cfg.room_read_interval_s` exists but is off by default (0): david's
-ruling, no constant looking.
+A look also names the activity, one word from a short list (`KINDS`, every option written in the
+prompt). One look's word is weak: read again a minute later it is the same 6 times in 10 (36 of
+60 pairs of kitchen frames, 2026-12-16). A STAY is what holds: the looks of an occupied stretch
+are cut into ten-minute blocks and a block takes the activity most of its looks name (`stays_of`).
+Measured the same day on 30 blocks: 23 had a clear majority, and where both halves of a block
+had one they agreed 22 times of 22. A block with no clear majority keeps who, where and when,
+with no activity. Stays are what the pattern finder and Catalina read (GET /stays).
+
+A background look every `cfg.room_read_interval_s` per occupied room feeds the stays (david,
+2026-12-16: a reading a minute while a room has people; 0 turns it off and leaves looks on demand).
 
 Two ways out, both for Catalina:
-- pull: GET /room/{zone}/look (look now), /room/{zone} (the last fresh look), /room/{zone}/history;
+- pull: GET /room/{zone}/look (look now), /room/{zone} (the last fresh look), /room/{zone}/history,
+  GET /stays (who was where doing what, from when to when);
 - push: a look younger than `cfg.room_read_stale_s` also rides the hub room digest as
   `activity_hint` (the rule table stays the fallback), so readers of the hub's `/state` see it.
 
@@ -46,10 +55,17 @@ NOBODY = "nadie"
 PACES = ["quieto", "normal", "apurado"]
 _PACE_WORD = {"quieto": "tranquilo", "apurado": "con prisa"}   # "normal" says nothing
 MAX_WORDS = 8
+# The activities a look may name. They exclude each other on purpose: with «cuidando al bebé» and
+# «conviviendo» in the list the word held a minute later in 24 of 60 pairs (both are true while
+# cooking), with «de paso» in 35 of 60 (a frame cannot tell passing from standing; the tracker can).
+# Measured on the kitchen only: the other rooms have no camera yet.
+KINDS = ["cocinando", "comiendo", "limpiando", "trabajando", "descansando", "otra"]
+OTHER = "otra"
 
 SCHEMA = {"type": "object", "additionalProperties": False,
-          "required": ["que_pasa", "juntos", "ritmo"],
+          "required": ["que_pasa", "actividad", "juntos", "ritmo"],
           "properties": {"que_pasa": {"type": "string", "maxLength": 70},
+                         "actividad": {"type": "string", "enum": KINDS + [NOBODY]},
                          "juntos": {"type": "boolean"},
                          "ritmo": {"type": "string", "enum": PACES}}}
 
@@ -58,11 +74,13 @@ def prompt_for(zone: str) -> str:
     return (f"Imagen de la cámara de un cuarto de una casa ({zone}). Lee el momento, no lo describas. Responde en JSON con: "
             f"que_pasa: qué están haciendo las personas, en máximo {MAX_WORDS} palabras, sin ropa ni nombres ni cuántas son "
             f"(si no se ve ninguna persona, escribe solo «{NOBODY}»); "
+            f"actividad: la que mejor nombra lo que hacen: {', '.join(KINDS[:-1])} u {KINDS[-1]} "
+            f"(si no se ve ninguna persona: {NOBODY}); "
             "juntos: true si están haciendo algo juntas; "
             "ritmo: quieto, normal o apurado.")
 
 
-Reading = dict  # {ts, zone, que_pasa, juntos, ritmo, people}
+Reading = dict  # {ts, zone, que_pasa, juntos, ritmo, people, kind, who, others}
 
 
 # ── pure logic (tested in tests/test_roomread.py) ────────────────────────────────────────
@@ -99,6 +117,58 @@ def says(state: Optional[dict]) -> Optional[str]:
     return ", ".join(bits)
 
 
+def _block_kind(looks: List[Reading], min_looks: int, share: float) -> Optional[str]:
+    """The activity most of a block's looks name, when it is a clear majority: at least `min_looks`
+    looks and `share` of the block. «otra» never wins: it is the model saying none of the list."""
+    votes = collections.Counter(r.get("kind") for r in looks if r.get("kind") and r["kind"] != OTHER)
+    if not votes:
+        return None
+    kind, n = votes.most_common(1)[0]
+    return kind if n >= min_looks and n >= share * len(looks) else None
+
+
+def stays_of(looks: List[Reading], gap_s: float = 180.0, block_s: float = 600.0,
+             min_looks: int = 3, share: float = 0.6) -> List[dict]:
+    """Looks -> stays, oldest first: {zone, kind|None, from, to, who, others, looks, says}.
+    A room's looks that follow each other within `gap_s` are one stretch of the room in use; a
+    stretch is cut into blocks of `block_s`; a block's activity is its looks' clear majority
+    (`_block_kind`); neighbouring blocks with the same activity are one stay. `who` = the members
+    the cameras named in it, `others` = the most people it saw at once that had no name, `says` =
+    the model's own words from a look that named the stay's activity (its middle one)."""
+    by_zone: Dict[str, List[Reading]] = {}
+    for r in sorted(looks, key=lambda r: r["ts"]):
+        if not is_nobody(r["que_pasa"]):
+            by_zone.setdefault(r["zone"], []).append(r)
+    out: List[dict] = []
+    for zone, rs in by_zone.items():
+        stretch: List[Reading] = []
+        for r in rs + [None]:
+            if r is not None and (not stretch or r["ts"] - stretch[-1]["ts"] <= gap_s):
+                stretch.append(r)
+                continue
+            blocks: List[List[Reading]] = []
+            for x in stretch:
+                if blocks and x["ts"] - blocks[-1][0]["ts"] < block_s:
+                    blocks[-1].append(x)
+                else:
+                    blocks.append([x])
+            stays: List[Tuple[Optional[str], List[Reading]]] = []
+            for b in blocks:
+                kind = _block_kind(b, min_looks, share)
+                if stays and stays[-1][0] == kind:
+                    stays[-1][1].extend(b)
+                else:
+                    stays.append((kind, list(b)))
+            for kind, ls in stays:
+                named = [x for x in ls if x.get("kind") == kind] if kind else ls
+                out.append({"zone": zone, "kind": kind, "from": ls[0]["ts"], "to": ls[-1]["ts"],
+                            "who": sorted({u for x in ls for u in (x.get("who") or [])}),
+                            "others": max((x.get("others") or 0) for x in ls), "looks": len(ls),
+                            "says": named[len(named) // 2]["que_pasa"]})
+            stretch = [r] if r is not None else []
+    return sorted(out, key=lambda s: s["from"])
+
+
 def plain(text: str) -> Optional[str]:
     """The line as the hub accepts an activity hint: plain unaccented words, 80 chars at most."""
     flat = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode()
@@ -120,6 +190,10 @@ class ReadingStore:
             self._db.execute("create table if not exists looks (ts real, zone text, cam text, "
                              "que_pasa text, juntos integer, ritmo text, people integer, secs real)")
             self._db.execute("create index if not exists looks_zone_ts on looks (zone, ts)")
+            have = {row[1] for row in self._db.execute("pragma table_info(looks)")}
+            for col, decl in (("kind", "text"), ("who", "text"), ("others", "integer")):
+                if col not in have:   # what a stay is built from: the activity named, the members seen, the unnamed
+                    self._db.execute(f"alter table looks add column {col} {decl}")
             self._db.commit()
         return self._db
 
@@ -128,9 +202,11 @@ class ReadingStore:
             self._recent.setdefault(r["zone"], collections.deque(maxlen=50)).append(r)
             try:
                 db = self._conn()
-                db.execute("insert into looks values (?,?,?,?,?,?,?,?)",
+                db.execute("insert into looks (ts, zone, cam, que_pasa, juntos, ritmo, people, secs, kind, who, others) "
+                           "values (?,?,?,?,?,?,?,?,?,?,?)",
                            (r["ts"], r["zone"], cam, r["que_pasa"], int(bool(r["juntos"])),
-                            r["ritmo"], r.get("people") or 0, secs))
+                            r["ritmo"], r.get("people") or 0, secs, r.get("kind"),
+                            json.dumps(r.get("who") or []), r.get("others") or 0))
                 db.execute("delete from looks where ts < ?", (r["ts"] - cfg.room_read_keep_days * 86400,))
                 db.commit()
             except sqlite3.Error as e:
@@ -144,16 +220,19 @@ class ReadingStore:
         with self._lock:
             return sorted(self._recent)
 
-    def since(self, zone: str, ts: float) -> List[Reading]:
+    def since(self, zone: Optional[str], ts: float, until: Optional[float] = None) -> List[Reading]:
+        """The looks kept from `ts` on (to `until`), oldest first; `zone` None = every room."""
         with self._lock:
             try:
                 rows = self._conn().execute(
-                    "select ts, zone, que_pasa, juntos, ritmo, people from looks "
-                    "where zone = ? and ts >= ? order by ts", (zone, ts)).fetchall()
+                    "select ts, zone, que_pasa, juntos, ritmo, people, kind, who, others from looks "
+                    "where (? is null or zone = ?) and ts >= ? and ts <= ? order by ts",
+                    (zone, zone, ts, until if until is not None else 1e12)).fetchall()
             except sqlite3.Error:
                 return []
-        return [{"ts": a, "zone": z, "que_pasa": c, "juntos": bool(j), "ritmo": p, "people": n}
-                for a, z, c, j, p, n in rows]
+        return [{"ts": a, "zone": z, "que_pasa": c, "juntos": bool(j), "ritmo": p, "people": n,
+                 "kind": k, "who": json.loads(w) if w else [], "others": o or 0}
+                for a, z, c, j, p, n, k, w, o in rows]
 
 
 store = ReadingStore()
@@ -206,8 +285,11 @@ def look(zone: str, jpeg: bytes, timeout: float = 20.0) -> dict:
         out = json.loads(json.load(resp)["choices"][0]["message"]["content"])
     if out.get("ritmo") not in PACES or not isinstance(out.get("que_pasa"), str):
         raise ValueError("reading outside the schema")
-    return {"que_pasa": NOBODY if is_nobody(out["que_pasa"]) else clean(out["que_pasa"]),
-            "juntos": bool(out.get("juntos")), "ritmo": out["ritmo"]}
+    nobody = is_nobody(out["que_pasa"])
+    kind = out.get("actividad")
+    return {"que_pasa": NOBODY if nobody else clean(out["que_pasa"]),
+            "juntos": bool(out.get("juntos")), "ritmo": out["ritmo"],
+            "kind": None if nobody or kind not in KINDS else kind}
 
 
 def _look_through(w, zone: str, now: float, timeout: float) -> str:
@@ -227,8 +309,9 @@ def _look_through(w, zone: str, now: float, timeout: float) -> str:
         r = look(zone, jpeg, timeout=timeout)
     except Exception as e:
         return f"look failed ({e.__class__.__name__})"
-    store.add({"ts": now, "zone": zone, "people": len(live), **r}, cam=w.cam.id,
-              secs=round(time.time() - t, 2))
+    who = sorted({str(p["id"]) for p in live if p.get("class") == "household" and p.get("id")})
+    store.add({"ts": now, "zone": zone, "people": len(live), "who": who,
+               "others": len(live) - len(who), **r}, cam=w.cam.id, secs=round(time.time() - t, 2))
     return "looked"
 
 
@@ -261,8 +344,8 @@ def look_now(zone: str, now: Optional[float] = None, reuse_s: float = 15.0) -> d
 
 
 class RoomReader(threading.Thread):
-    """Optional background looks (off unless cfg.room_read_interval_s > 0): any occupied room
-    whose last look is older than the interval gets one look."""
+    """The background looks the stays are built from (cfg.room_read_interval_s; 0 = none): any
+    occupied room whose last look is older than the interval gets one look."""
 
     def __init__(self) -> None:
         super().__init__(name="room-reader", daemon=True)

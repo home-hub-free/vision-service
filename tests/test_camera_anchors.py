@@ -2,7 +2,7 @@
 
 A camera face may become one more anchor of a member only when (1) it clears that
 member's ENROLMENT photos by score and margin and (2) a person said yes. A face the
-gallery cannot place (a cluster seen too few times, or a member's own cluster on a
+gallery cannot place (a cluster nobody named, or a member's own cluster on a
 poor frame) leaves the service as "someone", never as a visitor.
 """
 import json
@@ -98,15 +98,25 @@ def test_enrolling_again_keeps_camera_photos_and_removal_gives_the_photo_back():
     assert [c["capture_id"] for c in g.camera_anchor_candidates()] == [cid]
 
 
-def test_a_new_face_is_someone_until_it_comes_back():
+def test_a_face_nobody_named_is_someone_however_often_it_comes_back():
     g = _g(); _members(g)
     first = g.resolve(_vec(5), JPEG)
     assert first.cls == "guest" and first.passing                  # the track stays resolved…
     assert first.as_meta() == {"id": None, "name": None, "class": "unknown", "via": "face", "confidence": 0.0}
     assert not first.placed                                        # …and leaves the service as someone
-    for _ in range(cfg.guest_min_sightings - 1):
+    for _ in range(cfg.guest_min_sightings + 5):
         last = g.resolve(_vec(5), JPEG)
-    assert last.placed and last.as_meta()["class"] == "guest" and last.id == first.id
+    assert last.id == first.id and not last.placed and last.as_meta()["class"] == "unknown"
+
+
+def test_a_cluster_merged_into_a_named_guest_answers_as_that_guest_not_as_family():
+    g = _g(); _members(g)
+    lupita = g.resolve(_vec(5), JPEG).id
+    g.name_guest(lupita, "Lupita")
+    other = g.resolve(_vec(6), JPEG).id                             # the same visitor, another look
+    assert g.merge_guests(other, lupita)
+    again = g.resolve(_vec(6), JPEG)
+    assert (again.id, again.name, again.cls, again.placed) == (lupita, "Lupita", "guest", True)
 
 
 def test_a_named_guest_is_a_guest_from_the_first_sighting_and_members_are_never_passing():

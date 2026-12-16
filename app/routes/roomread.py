@@ -5,12 +5,17 @@ GET /room/{zone}                       one room's last fresh look (null when nob
 GET /room/{zone}/look                  look NOW, on demand (one frame to the local model, ~1.5 s),
                                        then the state; the way Catalina asks (nlu/listen room_look)
 GET /room/{zone}/history?minutes=120   the looks taken in that time, oldest first
+GET /stays?since=&until=&zone=&person= who was where doing what: the looks joined into stays
+                                       (roomread.stays_of), oldest first; default the last 24 h
 
-LAN-internal reads for Catalina (the same posture as /occupancy). Words only: no frames, no names.
+LAN-internal reads for Catalina (the same posture as /occupancy). Words only, no frames; a stay
+carries the ids of the members the cameras named in it.
 """
 from __future__ import annotations
 
 import time
+
+from typing import Optional
 
 from fastapi import APIRouter, Query
 
@@ -49,3 +54,16 @@ def history(zone: str, minutes: int = Query(default=120, ge=5, le=7 * 24 * 60)):
         {"at": time.strftime("%H:%M", time.localtime(r["ts"])), "ts": r["ts"],
          "says": roomread.says(roomread.state_of([r], r["ts"], 1)), "people": r["people"]}
         for r in looks if not roomread.is_nobody(r["que_pasa"])]}
+
+
+@router.get("/stays")
+def stays(since: Optional[float] = Query(None, description="epoch seconds; default the last 24 h"),
+          until: Optional[float] = None, zone: Optional[str] = None, person: Optional[str] = None):
+    now = time.time()
+    since_ts = since if since is not None else now - 86400
+    # a stay that began before `since` is read whole: take the looks from one block earlier
+    looks = roomread.store.since(zone, since_ts - cfg.stay_block_s - cfg.stay_gap_s, until)
+    out = [s for s in roomread.stays_of(looks, cfg.stay_gap_s, cfg.stay_block_s,
+                                         cfg.stay_min_looks, cfg.stay_share)
+           if s["to"] >= since_ts and (not person or person in s["who"])]
+    return {"since": since_ts, "until": until or now, "kinds": roomread.KINDS, "stays": out}
