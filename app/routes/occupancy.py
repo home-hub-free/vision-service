@@ -3,6 +3,8 @@
   * GET /occupancy            — full per-zone occupancy world-model snapshot.
   * GET /who_is_here?zone=    — flat "who is in (this) zone" list — the `who_is_here`
                                 list the reader and the listen service read (§7).
+  * GET /body                 — the body carry: whether it names yet, and its record against
+                                faces (numbers only; app/body.py).
   * GET /history/who-came-by  — "who came by today?" from the event INDEX, never video.
   * GET /history/events       — events between two timestamps (timeline/scrubber, §9.5).
   * GET /history/segment      — the recording segment containing a timestamp (jump-to-clip).
@@ -14,7 +16,8 @@ from typing import Optional
 
 from fastapi import APIRouter, Query
 
-from ..state import index, tracker, workers
+from .. import body
+from ..state import bodies, index, tracker, workers
 
 router = APIRouter()
 
@@ -22,6 +25,11 @@ router = APIRouter()
 @router.get("/occupancy")
 def occupancy():
     return {"zones": tracker.snapshot(), "cameras": [w.status() for w in workers.values()]}
+
+
+@router.get("/body")
+def body_carry():
+    return {"on": body.engine().backend != "null", **bodies.status()}
 
 
 @router.get("/who_is_here")

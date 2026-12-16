@@ -11,3 +11,4 @@ data/
 *.onnx
 .claude/
 .venv-cpu/
+*.pth

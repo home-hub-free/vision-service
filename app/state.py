@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from typing import Dict
 
+from .body import BodyMemory
+from .config import cfg
 from .gallery import Gallery
 from .index_db import EventIndex
 from .occupancy import OccupancyTracker
@@ -16,6 +18,7 @@ tracker = OccupancyTracker()
 gallery = Gallery()
 index = EventIndex()
 privacy = PrivacyStore()
+bodies = BodyMemory(cfg.body_proof_file)
 
 # cam_id -> CameraWorker (typed loosely to avoid importing camera.py here).
 workers: Dict[str, object] = {}

@@ -357,6 +357,32 @@ class Config:
     # DATA next to the gallery/index DBs, not an env flag.
     privacy_file: str = field(default_factory=lambda: os.getenv("VISION_PRIVACY_FILE", os.path.join(DATA, "privacy.json")))
 
+    # ── the body carries the name (app/body.py) ──────────────────────────────
+    # A face names a person; the look of their body keeps that name for the day when the
+    # face cannot be read. "osnet" turns it on (torch, on VISION_DEVICE); "null" is off.
+    body_backend: str = field(default_factory=lambda: os.getenv("VISION_BODY_BACKEND", "null"))
+    body_model: str = field(default_factory=lambda: os.getenv("VISION_BODY_MODEL", os.path.join(HERE, "osnet_ain_x1_0_msmt17.pth")))
+    # The proof: each time a face names a body, the house first writes down what the look
+    # alone would have said, from looks at least body_proof_gap_s old. The carry names
+    # nobody until, over the last body_proof_n of those, there is a score from which at
+    # least body_proof_min bodies were named and body_bar of them rightly.
+    body_proof_file: str = field(default_factory=lambda: os.getenv("VISION_BODY_PROOF_FILE", os.path.join(DATA, "bodyproof.json")))
+    body_bar: float = field(default_factory=lambda: _f("VISION_BODY_BAR", 0.95))
+    body_proof_min: int = field(default_factory=lambda: _i("VISION_BODY_PROOF_MIN", 40))
+    body_proof_n: int = field(default_factory=lambda: _i("VISION_BODY_PROOF_N", 300))
+    body_proof_gap_s: float = field(default_factory=lambda: _f("VISION_BODY_PROOF_GAP_S", 300.0))
+    # A body close to two people is nobody's: the best must lead the next by this much.
+    body_margin: float = field(default_factory=lambda: _f("VISION_BODY_MARGIN", 0.10))
+    # Looks kept per person for the day, and how alike a new look must be to an old one
+    # to add nothing (the memory keeps a person's different looks, not one look many times).
+    body_keep: int = field(default_factory=lambda: _i("VISION_BODY_KEEP", 80))
+    body_same: float = field(default_factory=lambda: _f("VISION_BODY_SAME", 0.92))
+    # How often a body nobody named is tried, and how often a named one is learned from.
+    body_try_s: float = field(default_factory=lambda: _f("VISION_BODY_TRY_S", 2.0))
+    body_learn_s: float = field(default_factory=lambda: _f("VISION_BODY_LEARN_S", 10.0))
+    # The smallest box (its height, in pixels of the frame) whose look is read.
+    body_min_px: int = field(default_factory=lambda: _i("VISION_BODY_MIN_PX", 96))
+
     # ── gallery + guests (§4.3 / §11.6 / §11.7 — biometrics stay on the box) ─
     gallery_db: str = field(default_factory=lambda: os.getenv("VISION_GALLERY_DB", os.path.join(DATA, "gallery.db")))
     index_db: str = field(default_factory=lambda: os.getenv("VISION_INDEX_DB", os.path.join(DATA, "index.db")))

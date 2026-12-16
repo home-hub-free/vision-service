@@ -56,7 +56,8 @@ SPEED_EMA_ALPHA = 0.4
 
 @dataclass
 class Identity:
-    """Resolves to the SAME shape voice fills (AgentUserContext), via:"face" (§4.4)."""
+    """Resolves to the SAME shape voice fills (AgentUserContext), via:"face" (§4.4), or
+    via:"body" when the look of the body carried a name a face gave earlier (app/body.py)."""
     id: Optional[str]            # users.id | "guest:<n>" | None
     name: Optional[str]
     cls: str                     # "household" | "guest" | "unknown"
@@ -815,4 +816,8 @@ def _better(current: Identity, incoming: Identity) -> Identity:
         return current
     if current.cls == "unknown":
         return incoming
+    if current.passing != incoming.passing:
+        # Someone the house can place before someone it cannot, whatever the two scores
+        # (a body-carried name scores under an often-seen unnamed face, and is still a name).
+        return current if incoming.passing else incoming
     return incoming if incoming.confidence > current.confidence else current

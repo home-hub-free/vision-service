@@ -30,7 +30,7 @@ import threading
 import time
 from typing import Dict, List, Optional
 
-from . import gpu_yield, hub_push, ingest, zone_presence
+from . import body as body_mod, gpu_yield, hub_push, ingest, zone_presence
 from .config import cfg
 from .highres import make_highres_sampler
 from .hub_client import Camera
@@ -42,7 +42,7 @@ from .perception import (DetectedTrack, assign_faces_to_tracks, bbox_iou,
                          face_crop_jpeg, make_detector, make_face_engine,
                          make_pose_engine, match_poses_to_tracks)
 from .recorder import Recorder
-from .state import gallery, index, privacy, tracker
+from .state import bodies, gallery, index, privacy, tracker
 
 # SMART_FACE_ID overlap taint: a tainted track's cached label is force-reverified this
 # often (rate-limit so a persistent overlap doesn't re-embed every single frame) until a
@@ -58,6 +58,7 @@ class CameraWorker(threading.Thread):
         self.detector = make_detector()
         self.face = make_face_engine()
         self.pose = make_pose_engine()  # T1 (§3): null unless VISION_POSE_BACKEND is set
+        self.body = body_mod.engine()   # the body carries the name: null unless VISION_BODY_BACKEND is set
         # Record scope (DECISIONS): a camera records ONLY when it has a full-quality
         # RTSP MAIN stream (`record_url`) — the IP-cam fleet (Tapo/MC200). MJPEG-only
         # cams (the ESP32-CAM entrance cam + the face-ID desk cams on satellites) get a
@@ -129,6 +130,8 @@ class CameraWorker(threading.Thread):
         # on a decisive recheck or after cfg.taint_max_s with no further overlap; pruned
         # alongside _idents.
         self._taint: Dict[str, float] = {}
+        # track_id -> when its body's look was last read (app/body.py); pruned alongside _idents.
+        self._body_ts: Dict[str, float] = {}
         self._last_pipeline = 0.0
         # T0/T1 digest cadence: pose sub-sampling counter (§3 cost-gate lever) and the
         # occupied-zone heartbeat push clock (§2 — activity changes with no salient
@@ -347,10 +350,11 @@ class CameraWorker(threading.Thread):
             labelled = ident is not None and ident.cls in ("household", "guest")
             if ident is None or ident.cls == "unknown":
                 need[t.track_id] = "resolve"
-            elif labelled and self._is_tainted(t.track_id, now):
+            elif labelled and (self._is_tainted(t.track_id, now) or ident.via == "body"):
                 # Overlap taint: a possible id-swap — force a re-verify (rate-limited to
                 # ~1/s) until a decisive clean read clears it, instead of waiting the full
-                # face_reverify_s cadence.
+                # face_reverify_s cadence. A name the body carried is checked the same way:
+                # it stands until a face can be read, and the face has the last word.
                 if now - self._ident_ts.get(t.track_id, 0.0) >= _TAINT_RECHECK_S:
                     need[t.track_id] = "recheck"
             elif (cfg.face_reverify_s > 0 and labelled
@@ -361,6 +365,9 @@ class CameraWorker(threading.Thread):
                 need[t.track_id] = "recheck"
         embeds = self._embed_tracks(frame, tracks, need)
         idents: Dict[str, Identity] = {}
+        # track_id -> what the track was called before a face named it on THIS frame
+        # (the body memory learns from these, and only these count as its proof).
+        faced: Dict[str, Optional[Identity]] = {}
         for t in tracks:
             ident = self._idents.get(t.track_id)
             mode = need.get(t.track_id)
@@ -379,6 +386,8 @@ class CameraWorker(threading.Thread):
                         ident = ident or UNKNOWN
                 else:
                     ident = ident or UNKNOWN
+                if emb is not None and ident.placed:
+                    faced[t.track_id] = None
                 self._idents[t.track_id] = ident
                 self._ident_ts[t.track_id] = now
             elif mode == "recheck":
@@ -399,13 +408,17 @@ class CameraWorker(threading.Thread):
                     # A decisive read (match or a confirming same-id) heals any overlap
                     # taint on this track — the swap suspicion is resolved.
                     self._clear_taint(t.track_id)
+                    faced[t.track_id] = ident
                     if fresh.id != ident.id:
                         print(f"[vision] cam {self.cam.id} track {t.track_id} relabelled "
                               f"{ident.name or ident.id} -> {fresh.name or fresh.id} "
-                              f"(id-switch heal)", flush=True)
-                        ident = fresh
+                              f"({'the face overrules the body' if ident.via == 'body' else 'id-switch heal'})",
+                              flush=True)
+                    if fresh.id != ident.id or ident.via == "body":
+                        ident = fresh  # a body-carried name the face confirms is the face's from here on
                         self._idents[t.track_id] = fresh
             idents[t.track_id] = ident
+        self._carry_bodies(frame, tracks, idents, faced, now)
         self._dedupe_household(idents)
         labels: Dict[str, str] = {}
         observations: List[Observation] = []
@@ -542,6 +555,54 @@ class CameraWorker(threading.Thread):
                 out[t.track_id] = self._embed_track(frame, t.bbox)
         return out
 
+    def _carry_bodies(self, frame, tracks, idents: Dict[str, Identity],
+                      faced: Dict[str, Optional[Identity]], now: float) -> None:
+        """The body carries the name (app/body.py). A body a face named on this frame is
+        written into the proof and learned; a body a face named earlier and the tracker
+        still follows is learned from now and then; a body nobody could name is asked of
+        the memory. Bodies whose boxes cross another's are left alone (the look would be
+        two people's), and so are the face-only cameras (their frames hold no body)."""
+        if self.body.backend == "null" or not self.cam.context_capable:
+            return
+        jobs = []
+        for t in tracks:
+            tid, ident = t.track_id, idents[t.track_id]
+            if self._is_tainted(tid, now) or not body_mod.usable(t.bbox):
+                continue
+            since = now - self._body_ts.get(tid, 0.0)
+            if tid in faced:
+                jobs.append((t, "faced"))
+            elif ident.placed and ident.via == "face" and since >= cfg.body_learn_s:
+                jobs.append((t, "learn"))
+            elif not ident.placed and since >= cfg.body_try_s:
+                jobs.append((t, "name"))
+        if not jobs:
+            return
+        try:
+            looks = self.body.looks(frame, [t.bbox for t, _ in jobs])
+        except Exception as e:  # noqa: BLE001 — a body read must never cost the frame
+            print(f"[vision] cam {self.cam.id} body read error: {e!r}", flush=True)
+            return
+        for (t, why), look in zip(jobs, looks):
+            if look is None:
+                continue
+            tid, ident = t.track_id, idents[t.track_id]
+            self._body_ts[tid] = now
+            if why == "faced":
+                was = faced[tid]
+                if was is not None and was.via == "body" and was.id != ident.id:
+                    bodies.forget(was.id, look)
+                bodies.confirm(ident, look, now)
+            elif why == "learn":
+                bodies.learn(ident, look, now)
+            else:
+                carried = bodies.name(look, now)
+                if carried is not None:
+                    print(f"[vision] cam {self.cam.id} track {tid} named by body "
+                          f"({carried.name or carried.id})", flush=True)
+                    idents[tid] = self._idents[tid] = carried
+                    self._ident_ts[tid] = now
+
     def _dedupe_household(self, idents: Dict[str, Identity]) -> None:
         """One member cannot be two people in one frame: when several live tracks carry
         the SAME household id, keep the highest-confidence one and reset the rest to
@@ -606,6 +667,7 @@ class CameraWorker(threading.Thread):
             self._idents = {k: v for k, v in self._idents.items() if k in live}
             self._ident_ts = {k: v for k, v in self._ident_ts.items() if k in live}
             self._taint = {k: v for k, v in self._taint.items() if k in live}
+            self._body_ts = {k: v for k, v in self._body_ts.items() if k in live}
 
     # ── dashboard re-serve (§3.2 — we are the ONLY client of the cam) ─────────
     def mjpeg_generator(self, annotated: bool = True):

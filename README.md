@@ -45,6 +45,7 @@ curl -s http://127.0.0.1:8130/health     # liveness + backend + camera summary
 | `GET /stream/{cam}` · `/stream/{cam}/raw` · `/snapshot/{cam}` | live view (annotated / raw) — the dashboard views HERE, never the cam |
 | `GET /hls/{cam}/live.m3u8` | HLS playback (recorder output) |
 | `GET /occupancy` · `/who_is_here?zone=` | the world-model snapshot (pull) |
+| `GET /body` | **the body carry**: whether it names yet and from which score, and its record against faces (numbers only) |
 | `GET /history/who-came-by` · `/history/events` · `/history/segment` | answerable history from the event index (never video) |
 | `GET /room/{zone}/look` · `/room/{zone}` · `/room` · `/room/{zone}/history?minutes=` | **room reading**: look NOW on demand / the last fresh look / all rooms / the looks taken (words only) |
 | `GET /stays?since=&until=&zone=&person=` | **stays**: who was where doing what, from when to when (the looks joined; default the last 24 h) |
@@ -165,8 +166,39 @@ Both run on the CPU (`VISION_DEVICE=cpu`, `VISION_ORT_PROVIDERS=CPUExecutionProv
 runtime; with one, uncomment `HIP_VISIBLE_DEVICES` + the `render`/`video` groups in
 `homehub-vision.service`.
 
+The body carry (`VISION_BODY_BACKEND=osnet`) runs on the same torch and device as person detection: about
+14 ms a body on the GPU, 17 MB. Its weights are not in the repo: `osnet_ain_x1_0_msmt17.pth` in this folder, the file
+`osnet_ain_x1_0_msmt17_256x128_amsgrad_ep50_lr0.0015_coslr_b64_fb10_softmax_labsmth_flip_jitter.pth` published by
+the network's authors at <https://huggingface.co/kaiyangzhou/osnet> (MIT). The network's definition is
+`app/vendor/osnet_ain.py`, with its licence beside it.
+
 See **DECISIONS.md** for every knob with its default and how identity, review and recording
 work. Biometrics stay on the box; the hub never holds them.
+
+## The body carries the name
+
+A face names a person only while the camera can read it. When a face names someone, the service also keeps the look
+of their body (`app/body.py`: a 512-number vector from OSNet-AIN), and for the rest of the day a body with that look
+and no readable face keeps the name. It leaves the service as `via: "body"`, with a confidence under any face match.
+
+- **It proves itself before it names.** Each time a face names a body, the service first writes down what the look
+  alone would have said, from looks at least 5 minutes old (`VISION_BODY_PROOF_GAP_S`): a score, a lead over the
+  next person, right or wrong (`data/bodyproof.json`, numbers only, the last 300). The carry names nobody until
+  there is a score from which at least 40 of those bodies would have been named and 95 in 100 of them rightly
+  (`VISION_BODY_PROOF_MIN`, `VISION_BODY_BAR`); it takes the lowest such score, and goes quiet again when none
+  holds. `GET /body` shows where it stands; the log says when it starts and stops naming.
+- **The memory lasts the day**, in memory only: looks are dropped at 04:00 and at a restart, never written to disk.
+  Up to 80 different looks a person (`VISION_BODY_KEEP`).
+- **A face has the last word.** A track named by its body is checked against its face once a second; a face that
+  disagrees replaces the name and takes that look out of the other person's memory. Only a name a face gave
+  teaches a look: the carry never learns from itself.
+- **A change of clothes** matches nothing remembered, so the person is "someone" until a face names them again;
+  from then on both looks are theirs for the day. **A body close to two people** is nobody's
+  (`VISION_BODY_MARGIN`, 0.10).
+- A body whose box crosses another's is not read, nor one under 96 pixels tall, nor any on the face-only cameras.
+
+What the proof cannot see: a visitor nobody named has no face to be checked against, so a visitor who looks like a
+member that day is covered only by the score and the lead. Off: `VISION_BODY_BACKEND=null`.
 
 ## Camera profile photos and passing faces
 
