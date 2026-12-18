@@ -1,0 +1,14 @@
+# The scratch vision service (scratch/serve.py), a user unit:
+#   cp scratch/vision-scratch.service ~/.config/systemd/user/ && systemctl --user daemon-reload
+#   systemctl --user enable --now vision-scratch
+[Unit]
+Description=vision scratch: one camera in a page (:8131)
+After=network-online.target
+
+[Service]
+EnvironmentFile=/opt/home-hub-free/vision-service/scratch/.env
+ExecStart=/usr/bin/python3 /opt/home-hub-free/vision-service/scratch/serve.py
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
