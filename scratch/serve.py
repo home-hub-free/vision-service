@@ -47,7 +47,7 @@ async function tick(){
     for(const p of r.people){const[a,b,e,f]=p.box;
       x.strokeStyle='#3f3';x.strokeRect(a,b,e-a,f-b);x.fillStyle='#3f3';x.fillText(p.score.toFixed(2),a+4,b+c.width/45);}
     s.innerHTML=row('personas',r.people.length)+row('ms por mirada',r.ms)+row('hace',(Date.now()/1000-r.at).toFixed(1)+' s')
-      +row('seguridad',r.people.map(p=>p.score.toFixed(2)).join(' ')||'\u2014');
+      +row('seguridad',r.people.map(p=>p.score.toFixed(2)).join(' ')||'\\u2014');
   }catch(e){s.innerHTML=row('sin respuesta','');}
   setTimeout(tick,200);
 }
