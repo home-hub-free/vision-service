@@ -5,8 +5,15 @@ Three threads:
 - `motion` compares each live frame with the one before it, small and grey; the share of the picture that changed is
   the movement. At or over MOTION_SHARE the room is moving, and the second is noted in `moves`.
 - `recorder` keeps one ffmpeg writing the camera's full stream into 10-second pieces in `buffer/`, all the time: the
-  video copied as the camera sends it (no re-encode, the camera's own timestamps), the sound made AAC. The camera
-  sends a whole frame every 2 s, so a piece always starts clean.
+  video copied as the camera sends it (no re-encode), the sound made AAC. The camera sends a whole frame every 2 s,
+  so a piece always starts clean.
+
+  The camera's timestamps jump back about 340 ms and forward about 420 ms every second or so. Written straight to a
+  segment muxer, ffmpeg clamps the backward jumps: about 6 frames share one time, then a 420 ms hole, and the clip
+  stutters (measured 2026-12-18: 73 holes over 100 ms in 70 s). Written through `-f tee`, as the old recorder did,
+  the same stream comes out even (0 shared times, 1 hole a piece). The sound is re-timed from its sample count
+  (`asetpts=N/SR/TB`): its own timestamps had the same jumps (a third of the packets sharing a time, also in the old
+  recordings); re-timed, every packet is 128 ms after the last and a 20 s clip stays within 0.1 s of the video.
 - `keeper` decides each finished piece once BEFORE_S has passed after it: kept when movement was seen from BEFORE_S
   before it to AFTER_S after it, otherwise deleted. Kept pieces gather in `pending/`; the first piece not kept closes
   them into one clip, joined without re-encoding, `clips/<day>/<HHMMSS>.mp4` named by its first piece's start.
@@ -63,9 +70,10 @@ def recorder(stream):
     os.makedirs(BUFFER, exist_ok=True)
     while True:
         p = subprocess.run(["ffmpeg", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", stream,
-                            "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy", "-c:a", "aac", "-b:a", "32k",
-                            "-f", "segment", "-segment_time", str(PIECE_S), "-reset_timestamps", "1",
-                            "-strftime", "1", os.path.join(BUFFER, "%Y%m%d-%H%M%S.ts")])
+                            "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy",
+                            "-af", "asetpts=N/SR/TB", "-c:a", "aac", "-b:a", "32k",
+                            "-f", "tee", f"[f=segment:segment_time={PIECE_S}:reset_timestamps=1:strftime=1]"
+                                         + os.path.join(BUFFER, "%Y%m%d-%H%M%S.ts")])
         print(f"[scratch] recorder ended (ffmpeg {p.returncode}); again in 5 s", flush=True)
         time.sleep(5)
 

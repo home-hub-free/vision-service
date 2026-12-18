@@ -14,13 +14,15 @@ each person in it.
   with `n`, 12 of 12 with `s`.
 - **Recording on movement, kept forever** (`record.py`): each live frame is compared with the one before (small,
   grey); when 1% of the picture or more changed, the room is moving. ffmpeg records the camera's full stream
-  (2304×1296, video copied as sent, sound to AAC) all the time into 10-second pieces in a buffer; each piece is kept
+  (2304×1296, video copied as sent through `-f tee`, sound to AAC re-timed from its sample count; see `record.py`
+  for why both) all the time into 10-second pieces in a buffer; each piece is kept
   when movement was seen from 20 s before it to 30 s after it, and deleted otherwise. Kept pieces that follow each
   other are joined, without re-encoding, into one clip: `data/scratch/c110-6946/clips/<day>/<HHMMSS>.mp4`. Nothing
   deletes a clip; a join that fails leaves its pieces in `unjoined/`. The page shows the movement, whether it is
   recording, the clips today and the free disk (red under 50 GB, and a `LOW DISK` line in the log). `GET /record`
   gives the same. Measured 2026-12-18: the empty kitchen changes by at most 9 of 255 between frames, so the motion
-  share is 0; a test with real pieces and one moment of movement joined 6 pieces into one clip with sound.
+  share is 0; a test with real pieces and one moment of movement joined 6 pieces into one clip with sound. The first two real clips (11:47, 12:04) stutter: they were written
+  before the timing fix and are kept as they are.
 
 | File | What |
 |---|---|
