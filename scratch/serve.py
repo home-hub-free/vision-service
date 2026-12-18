@@ -1,22 +1,30 @@
 """The scratch vision service: one camera, shown in a page, with the people in it found.
 
-ffmpeg reads the camera's RTSP stream and writes JPEG frames; this keeps the newest one and sends it to every open
-page as an MJPEG stream (multipart/x-mixed-replace), which a plain <img> plays.
+Its parts, each on its own clock, so none holds another back:
 
-A second thread finds the people in the newest frame (YOLO, on the GPU) a few times a second, on its own clock, so a
-slow look never holds the video back. `GET /people` gives the last result; the page draws it over the video.
+  camera   ffmpeg decodes the RTSP stream once and hands over raw frames; only the newest is kept.
+  people   YOLO, on the GPU, looks at the newest frame a few times a second. GET /people gives the last look.
+  page     GET / shows the video with the people drawn over it. A frame becomes a JPEG only when a page is
+           watching, once, however many pages are open.
+  record   recording when somebody is there or something moves (record.py): the camera's full stream, kept in clips.
+           GET /record gives its state, shown in the page's column.
 
-Recording on movement is `record.py`: it watches the same live frames and records the camera's full stream;
-`GET /record` gives its state, shown in the page's column.
+A part that fails takes the process down, and systemd starts it again: never a page that looks alive over a dead part.
 
     .venv/bin/python scratch/serve.py     (SCRATCH_CAMERA=rtsp://… in scratch/.env)  → http://<box>:8131/
 """
 import json
 import os
+import re
+import select
 import subprocess
 import threading
 import time
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import cv2
+import numpy as np
 
 import record
 
@@ -24,6 +32,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = int(os.getenv("SCRATCH_PORT", "8131"))
 CAMERA = os.environ["SCRATCH_CAMERA"]
 FPS = os.getenv("SCRATCH_FPS", "10")
+WIDTH, HEIGHT = 1280, 720         # the sub-stream's own size; ffmpeg scales to it if the camera ever sends another
+SILENCE_S = 10                    # a camera that sends nothing for this long is connected to again
 # Person finding. Model `s` because the smallest (`n`) found a seated person in 3 of 12 frames, `s` in 12 of 12
 # (measured by the old service in the sala, at 960). HIP_VISIBLE_DEVICES=1 in the unit puts it on GPU 1.
 MODEL = os.getenv("SCRATCH_MODEL", os.path.join(HERE, "..", "yolov8s.pt"))
@@ -49,113 +59,178 @@ const row=(k,v)=>`<div><span>${k}</span><b>${v}</b></div>`;
 async function tick(){
   try{
     const [r,k]=await Promise.all([fetch('/people').then(x=>x.json()),fetch('/record').then(x=>x.json())]);
-    c.width=r.width||1;c.height=r.height||1;x.clearRect(0,0,c.width,c.height);
+    c.width=r.width;c.height=r.height;
+    const live=r.age!==null&&r.age<3;
     x.lineWidth=Math.max(2,c.width/400);x.font=(c.width/50|0)+'px system-ui';
-    for(const p of r.people){const[a,b,e,f]=p.box;
+    if(live)for(const p of r.people){const[a,b,e,f]=p.box;
       x.strokeStyle='#3f3';x.strokeRect(a,b,e-a,f-b);x.fillStyle='#3f3';x.fillText(p.score.toFixed(2),a+4,b+c.width/45);}
-    s.innerHTML=row('personas',r.people.length)+row('ms por mirada',r.ms)+row('hace',(Date.now()/1000-r.at).toFixed(1)+' s')
-      +row('seguridad',r.people.map(p=>p.score.toFixed(2)).join(' ')||'\\u2014')
+    s.innerHTML=row('personas',live?r.people.length:'sin imagen')+row('ms por mirada',r.ms)
+      +row('hace',r.age===null?'\\u2014':r.age.toFixed(1)+' s')
+      +row('seguridad',live&&r.people.map(p=>p.score.toFixed(2)).join(' ')||'\\u2014')
       +row('movimiento',(k.share*100).toFixed(1)+'%'+(k.moving?' \\u25cf':''))
-      +row('grabando',k.recording?'s\\u00ed':'no')+row('clips hoy',k.clips_today)
+      +row('grabando',!k.writing?'sin se\\u00f1al':k.recording?'s\\u00ed':'no')+row('clips hoy',k.clips_today)
       +`<div${k.low_disk?' style="color:#f55"':''}><span>disco libre</span><b>${k.free_gb} GB</b></div>`;
-  }catch(e){s.innerHTML=row('sin respuesta','');}
+  }catch(e){x.clearRect(0,0,c.width,c.height);s.innerHTML=row('sin respuesta','');}
   setTimeout(tick,200);
 }
 tick();
 </script>"""
 
-frame = b""                       # the newest JPEG
-seen = threading.Condition()      # pages wait here for the next one
-found = {"at": 0, "ms": 0, "width": 0, "height": 0, "people": []}   # the last look
+
+class Frame:
+    """One picture from the camera, as ffmpeg decoded it (YUV 4:2:0), and when it arrived."""
+
+    def __init__(self, yuv):
+        self.at = time.time()
+        self._yuv = yuv
+        self._jpeg = None
+        self._lock = threading.Lock()
+
+    def image(self):
+        """The picture as OpenCV and YOLO read it (BGR)."""
+        return cv2.cvtColor(np.frombuffer(self._yuv, np.uint8).reshape(HEIGHT * 3 // 2, WIDTH), cv2.COLOR_YUV2BGR_I420)
+
+    def grey(self):
+        """The picture a quarter the size, in grey, for seeing movement: its brightness as it came, with no colour to undo."""
+        y = np.frombuffer(self._yuv, np.uint8, WIDTH * HEIGHT).reshape(HEIGHT, WIDTH)
+        small = cv2.resize(y, (WIDTH // 4, HEIGHT // 4), interpolation=cv2.INTER_AREA)
+        return cv2.convertScaleAbs(small, alpha=255 / 219, beta=-16 * 255 / 219)   # video's 16-235 to 0-255
+
+    def jpeg(self):
+        """The picture for a page: made for the first page that asks, shared with the rest."""
+        with self._lock:
+            if self._jpeg is None:
+                self._jpeg = cv2.imencode(".jpg", self.image(), [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes()
+            return self._jpeg
+
+
+newest = None                     # the newest Frame
+arrived = threading.Condition()   # notified when there is another
+found = {"at": None, "ms": 0, "width": WIDTH, "height": HEIGHT, "people": []}   # the last look; `at` is its frame's
+
+
+def next_frame(after):
+    """Wait for a frame newer than `after`, and give the newest."""
+    with arrived:
+        arrived.wait_for(lambda: newest is not after)
+        return newest
+
+
+def read_frame(pipe):
+    """One whole raw frame from ffmpeg, or None when it ended or went silent."""
+    buf = bytearray(WIDTH * HEIGHT * 3 // 2)
+    view, got = memoryview(buf), 0
+    while got < len(buf):
+        if not select.select([pipe], [], [], SILENCE_S)[0]:
+            return None
+        n = pipe.readinto(view[got:])
+        if not n:
+            return None
+        got += n
+    return Frame(buf)
+
+
+def log_ffmpeg(pipe):
+    """ffmpeg names the camera's address in its errors: print them without its user and password."""
+    for line in pipe:
+        print("[scratch] ffmpeg: " + re.sub(r"://\S*@", "://", line.decode(errors="replace").rstrip()), flush=True)
 
 
 def camera():
-    """Keep ffmpeg running and cut its output into JPEGs (each starts FFD8 and ends FFD9)."""
-    global frame
+    """Keep ffmpeg running and keep the newest frame it gives."""
+    global newest
     while True:
-        p = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", CAMERA,
-                              "-an", "-r", FPS, "-f", "mjpeg", "-q:v", "5", "pipe:1"],
-                             stdout=subprocess.PIPE)
-        buf = b""
-        while chunk := p.stdout.read(65536):
-            buf += chunk
-            while (start := buf.find(b"\xff\xd8")) >= 0 and (end := buf.find(b"\xff\xd9", start)) >= 0:
-                with seen:
-                    frame = buf[start:end + 2]
-                    seen.notify_all()
-                buf = buf[end + 2:]
+        p = subprocess.Popen(["ffmpeg", "-nostdin", "-loglevel", "error", "-threads", "1", "-rtsp_transport", "tcp",
+                              "-i", CAMERA, "-an", "-r", FPS, "-s", f"{WIDTH}x{HEIGHT}",
+                              "-pix_fmt", "yuv420p", "-f", "rawvideo", "pipe:1"],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+        threading.Thread(target=log_ffmpeg, args=(p.stderr,), daemon=True).start()
+        while f := read_frame(p.stdout):
+            with arrived:
+                newest = f
+                arrived.notify_all()
+        p.kill()
         p.wait()
-        print(f"[scratch] camera stream ended (ffmpeg {p.returncode}); again in 5 s", flush=True)
+        p.stdout.close()
+        print("[scratch] the camera's stream ended or went silent; again in 5 s", flush=True)
         time.sleep(5)
 
 
 def people():
     """Find the people in the newest frame, DETECT_FPS times a second at most."""
     global found
-    import cv2
-    import numpy as np
     from ultralytics import YOLO
     model = YOLO(MODEL)
     print(f"[scratch] people: {os.path.basename(MODEL)} at {SIZE} on {DEVICE}, {DETECT_FPS:g}/s", flush=True)
-    last = b""
+    f = None
     while True:
-        t0 = time.time()
-        jpeg = frame
-        if jpeg and jpeg is not last:
-            last = jpeg
-            img = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
-            t = time.time()
-            r = model.predict(img, imgsz=SIZE, classes=[0], conf=MIN_SCORE, device=DEVICE, verbose=False)[0]
-            ms = round((time.time() - t) * 1000)
-            found = {"at": t0, "ms": ms, "width": img.shape[1], "height": img.shape[0],
-                     "people": [{"box": [round(v) for v in b.xyxy[0].tolist()], "score": round(float(b.conf[0]), 2)}
-                                for b in r.boxes]}
-        time.sleep(max(0.0, 1 / DETECT_FPS - (time.time() - t0)))
+        f = next_frame(f)
+        t = time.time()
+        boxes = model.predict(f.image(), imgsz=SIZE, classes=[0], conf=MIN_SCORE, device=DEVICE, verbose=False)[0].boxes
+        rows = boxes.data.tolist()   # one copy from the GPU for all of them: x1, y1, x2, y2, score, class
+        found = {"at": f.at, "ms": round((time.time() - t) * 1000), "width": WIDTH, "height": HEIGHT,
+                 "people": [{"box": [round(v) for v in r[:4]], "score": round(r[4], 2)} for r in rows]}
+        record.saw("people", f.at, bool(rows))
+        time.sleep(max(0.0, 1 / DETECT_FPS - (time.time() - t)))
 
 
 class Page(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"   # the page asks for /people 5 times a second: on one connection, not a new one each
+
+    def answer(self, kind, body):
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         if self.path == "/":
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.end_headers()
-            self.wfile.write(PAGE)
+            self.answer("text/html; charset=utf-8", PAGE)
         elif self.path == "/people":
-            body = json.dumps(found).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(body)
+            last = found
+            age = None if last["at"] is None else round(time.time() - last["at"], 2)
+            self.answer("application/json", json.dumps({**last, "age": age}).encode())
         elif self.path == "/record":
-            body = json.dumps(record.state).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(body)
+            self.answer("application/json", json.dumps(record.state).encode())
         elif self.path == "/stream":
             self.send_response(200)
             self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=f")
+            self.send_header("Connection", "close")
             self.end_headers()
-            try:
-                while True:
-                    with seen:
-                        seen.wait(5)
-                        jpeg = frame
-                    if jpeg:
-                        self.wfile.write(b"--f\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(jpeg)
-                                         + jpeg + b"\r\n")
-            except (BrokenPipeError, ConnectionResetError):
-                pass   # the page was closed
+            f = None
+            while True:
+                f = next_frame(f)
+                jpeg = f.jpeg()
+                self.wfile.write(b"--f\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(jpeg)
+                                 + jpeg + b"\r\n")
         else:
             self.send_error(404)
+
+    def handle(self):
+        try:
+            super().handle()
+        except ConnectionError:
+            pass   # the page was closed
 
     def log_message(self, *a):
         pass
 
 
+def part(work):
+    """Run one part of the service for good: if it ever fails, so does the process, and systemd starts it again."""
+    def run():
+        try:
+            work()
+        except BaseException:
+            traceback.print_exc()
+            os._exit(1)
+    threading.Thread(target=run, daemon=True).start()
+
+
 if __name__ == "__main__":
-    threading.Thread(target=camera, daemon=True).start()
-    threading.Thread(target=people, daemon=True).start()
-    record.start(lambda: frame, RECORD_STREAM)
+    part(camera)
+    part(people)
+    record.start(part, next_frame, RECORD_STREAM, log_ffmpeg)
     print(f"[scratch] one camera, page on :{PORT}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Page).serve_forever()
