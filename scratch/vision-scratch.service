@@ -2,7 +2,7 @@
 #   cp scratch/vision-scratch.service ~/.config/systemd/user/ && systemctl --user daemon-reload
 #   systemctl --user enable --now vision-scratch
 [Unit]
-Description=vision scratch: one camera in a page, people found on GPU 1 (:8131)
+Description=vision scratch: the kitchen camera in a page, people found on GPU 1, recorded on movement (:8131)
 After=network-online.target
 
 [Service]

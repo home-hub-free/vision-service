@@ -6,6 +6,9 @@ page as an MJPEG stream (multipart/x-mixed-replace), which a plain <img> plays.
 A second thread finds the people in the newest frame (YOLO, on the GPU) a few times a second, on its own clock, so a
 slow look never holds the video back. `GET /people` gives the last result; the page draws it over the video.
 
+Recording on movement is `record.py`: it watches the same live frames and records the camera's full stream;
+`GET /record` gives its state, shown in the page's column.
+
     .venv/bin/python scratch/serve.py     (SCRATCH_CAMERA=rtsp://… in scratch/.env)  → http://<box>:8131/
 """
 import json
@@ -14,6 +17,8 @@ import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import record
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = int(os.getenv("SCRATCH_PORT", "8131"))
@@ -26,6 +31,8 @@ SIZE = int(os.getenv("SCRATCH_SIZE", "960"))          # the width the model look
 DETECT_FPS = float(os.getenv("SCRATCH_DETECT_FPS", "5"))
 MIN_SCORE = float(os.getenv("SCRATCH_MIN_SCORE", "0.35"))
 DEVICE = os.getenv("SCRATCH_DEVICE", "cuda")
+# The camera's full stream (2304×1296) for recording; the live view uses the small one.
+RECORD_STREAM = os.getenv("SCRATCH_RECORD_STREAM") or CAMERA.replace("/stream2", "/stream1")
 
 PAGE = b"""<!doctype html><meta charset=utf-8><title>vision scratch</title>
 <style>
@@ -41,13 +48,16 @@ const c=document.getElementById('c'),x=c.getContext('2d'),s=document.getElementB
 const row=(k,v)=>`<div><span>${k}</span><b>${v}</b></div>`;
 async function tick(){
   try{
-    const r=await (await fetch('/people')).json();
+    const [r,k]=await Promise.all([fetch('/people').then(x=>x.json()),fetch('/record').then(x=>x.json())]);
     c.width=r.width||1;c.height=r.height||1;x.clearRect(0,0,c.width,c.height);
     x.lineWidth=Math.max(2,c.width/400);x.font=(c.width/50|0)+'px system-ui';
     for(const p of r.people){const[a,b,e,f]=p.box;
       x.strokeStyle='#3f3';x.strokeRect(a,b,e-a,f-b);x.fillStyle='#3f3';x.fillText(p.score.toFixed(2),a+4,b+c.width/45);}
     s.innerHTML=row('personas',r.people.length)+row('ms por mirada',r.ms)+row('hace',(Date.now()/1000-r.at).toFixed(1)+' s')
-      +row('seguridad',r.people.map(p=>p.score.toFixed(2)).join(' ')||'\\u2014');
+      +row('seguridad',r.people.map(p=>p.score.toFixed(2)).join(' ')||'\\u2014')
+      +row('movimiento',(k.share*100).toFixed(1)+'%'+(k.moving?' \\u25cf':''))
+      +row('grabando',k.recording?'s\\u00ed':'no')+row('clips hoy',k.clips_today)
+      +`<div${k.low_disk?' style="color:#f55"':''}><span>disco libre</span><b>${k.free_gb} GB</b></div>`;
   }catch(e){s.innerHTML=row('sin respuesta','');}
   setTimeout(tick,200);
 }
@@ -116,6 +126,12 @@ class Page(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(body)
+        elif self.path == "/record":
+            body = json.dumps(record.state).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
         elif self.path == "/stream":
             self.send_response(200)
             self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=f")
@@ -140,5 +156,6 @@ class Page(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     threading.Thread(target=camera, daemon=True).start()
     threading.Thread(target=people, daemon=True).start()
+    record.start(lambda: frame, RECORD_STREAM)
     print(f"[scratch] one camera, page on :{PORT}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Page).serve_forever()
