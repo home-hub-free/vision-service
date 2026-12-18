@@ -29,13 +29,16 @@ DEVICE = os.getenv("SCRATCH_DEVICE", "cuda")
 
 PAGE = b"""<!doctype html><meta charset=utf-8><title>vision scratch</title>
 <style>
-body{margin:0;background:#111;color:#eee;font:14px system-ui;display:grid;place-items:center;height:100vh}
-#v{position:relative;display:inline-block}img{display:block;max-width:100vw;max-height:94vh}
-canvas{position:absolute;inset:0;width:100%;height:100%}#s{padding:6px}
+body{margin:0;background:#111;color:#eee;font:14px system-ui;display:flex;gap:16px;align-items:center;justify-content:center;height:100vh}
+#v{position:relative}img{display:block;max-width:calc(100vw - 240px);max-height:96vh}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+#s{width:200px;align-self:center}#s div{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #333}
+#s b{font-variant-numeric:tabular-nums}
 </style>
 <div id=v><img id=i src="/stream" alt="camera"><canvas id=c></canvas></div><div id=s></div>
 <script>
 const c=document.getElementById('c'),x=c.getContext('2d'),s=document.getElementById('s');
+const row=(k,v)=>`<div><span>${k}</span><b>${v}</b></div>`;
 async function tick(){
   try{
     const r=await (await fetch('/people')).json();
@@ -43,9 +46,9 @@ async function tick(){
     x.lineWidth=Math.max(2,c.width/400);x.font=(c.width/50|0)+'px system-ui';
     for(const p of r.people){const[a,b,e,f]=p.box;
       x.strokeStyle='#3f3';x.strokeRect(a,b,e-a,f-b);x.fillStyle='#3f3';x.fillText(p.score.toFixed(2),a+4,b+c.width/45);}
-    const n=r.people.length;
-    s.textContent=`${n} ${n==1?'persona':'personas'} \\u00b7 ${r.ms} ms por mirada \\u00b7 hace ${((Date.now()/1000-r.at)).toFixed(1)} s`;
-  }catch(e){s.textContent='sin respuesta';}
+    s.innerHTML=row('personas',r.people.length)+row('ms por mirada',r.ms)+row('hace',(Date.now()/1000-r.at).toFixed(1)+' s')
+      +row('seguridad',r.people.map(p=>p.score.toFixed(2)).join(' ')||'\u2014');
+  }catch(e){s.innerHTML=row('sin respuesta','');}
   setTimeout(tick,200);
 }
 tick();
