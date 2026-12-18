@@ -27,9 +27,13 @@ each person in it.
   alone would have deleted 227 of the 884 pieces with a person in them, 0.3% alone 12. The first two real clips
   (11:47, 12:04) stutter: they were written before the timing fix and are kept as they are.
 - **When something fails:** a camera that ends or sends nothing (10 s for the live view, 15 s for the
-  recording) is connected to again. Any other failure in a
-  part ends the process, and systemd starts it again. ffmpeg's errors are
-  logged without the camera's user and password.
+  recording) is connected to again. Any other failure in the recorder or the keeper ends the process, and systemd
+  starts it again. The parts that only watch (the live camera, the people finder, the movement) start themselves
+  again 30 s after a failure and the rest goes on: while nobody watches, the recording keeps everything, so a broken
+  GPU never stops the recording (tested 2026-12-18 with a missing model file: no restart, pieces written throughout).
+  A page whose camera went quiet gets the last frame again every 5 s, so a closed page's thread ends. ffmpeg's
+  errors are logged without the camera's user and password. Measured with no page open: the service at 14–15% of
+  one core, its two ffmpeg at under 2% each.
 
 | File | What |
 |---|---|

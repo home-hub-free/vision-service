@@ -230,9 +230,10 @@ def keeper():
             time.sleep(30)
 
 
-def start(part, next_frame, stream, log_errors):
-    """`part` runs each thread and ends the process if one fails; `log_errors` prints ffmpeg's, without the password."""
-    part(lambda: motion(next_frame))
+def start(part, watcher, next_frame, stream, log_errors):
+    """`part` runs a recording thread and ends the process if it fails; `watcher` runs the movement, which starts again
+    on its own when it fails (nobody watching keeps everything); `log_errors` prints ffmpeg's, without the password."""
+    watcher(lambda: motion(next_frame))
     part(lambda: recorder(stream, log_errors))
     part(keeper)
     print(f"[scratch] recording when a person is seen or {MOTION_SHARE:.1%} of the picture moves, "

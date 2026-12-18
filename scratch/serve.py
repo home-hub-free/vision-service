@@ -9,7 +9,10 @@ Its parts, each on its own clock, so none holds another back:
   record   recording when somebody is there or something moves (record.py): the camera's full stream, kept in clips.
            GET /record gives its state, shown in the page's column.
 
-A part that fails takes the process down, and systemd starts it again: never a page that looks alive over a dead part.
+The recording's own parts (the recorder and the keeper) take the process down when they fail, and systemd starts it
+again: never a page that looks alive over a dead recording. The parts that only watch (the live camera, the people
+finder, the movement) start themselves again instead, 30 s later: while one is down nobody is watching, so the
+recording keeps everything, and a broken GPU never stops the recording.
 
     .venv/bin/python scratch/serve.py     (SCRATCH_CAMERA=rtsp://… in scratch/.env)  → http://<box>:8131/
 """
@@ -109,10 +112,10 @@ arrived = threading.Condition()   # notified when there is another
 found = {"at": None, "ms": 0, "width": WIDTH, "height": HEIGHT, "people": []}   # the last look; `at` is its frame's
 
 
-def next_frame(after):
-    """Wait for a frame newer than `after`, and give the newest."""
+def next_frame(after, timeout=None):
+    """Wait for a frame newer than `after`, and give the newest; after `timeout` seconds, the newest there is."""
     with arrived:
-        arrived.wait_for(lambda: newest is not after)
+        arrived.wait_for(lambda: newest is not after, timeout)
         return newest
 
 
@@ -200,7 +203,11 @@ class Page(BaseHTTPRequestHandler):
             self.end_headers()
             f = None
             while True:
-                f = next_frame(f)
+                # A camera gone quiet sends the last frame again every 5 s: a page that was closed meanwhile fails the
+                # write and its thread ends, instead of waiting for the camera forever.
+                f = next_frame(f, 5)
+                if f is None:
+                    continue
                 jpeg = f.jpeg()
                 self.wfile.write(b"--f\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(jpeg)
                                  + jpeg + b"\r\n")
@@ -218,7 +225,7 @@ class Page(BaseHTTPRequestHandler):
 
 
 def part(work):
-    """Run one part of the service for good: if it ever fails, so does the process, and systemd starts it again."""
+    """Run one part of the recording for good: if it ever fails, so does the process, and systemd starts it again."""
     def run():
         try:
             work()
@@ -228,9 +235,23 @@ def part(work):
     threading.Thread(target=run, daemon=True).start()
 
 
+def watcher(work):
+    """Run one watching part for good: if it fails, it starts again 30 s later and the rest goes on."""
+    def run():
+        while True:
+            try:
+                work()
+            except Exception:
+                traceback.print_exc()
+                print("[scratch] a watching part failed; again in 30 s, the recording keeps everything meanwhile",
+                      flush=True)
+                time.sleep(30)
+    threading.Thread(target=run, daemon=True).start()
+
+
 if __name__ == "__main__":
-    part(camera)
-    part(people)
-    record.start(part, next_frame, RECORD_STREAM, log_ffmpeg)
+    watcher(camera)
+    watcher(people)
+    record.start(part, watcher, next_frame, RECORD_STREAM, log_ffmpeg)
     print(f"[scratch] one camera, page on :{PORT}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", PORT), Page).serve_forever()
