@@ -2,12 +2,15 @@
 #   cp scratch/vision-scratch.service ~/.config/systemd/user/ && systemctl --user daemon-reload
 #   systemctl --user enable --now vision-scratch
 [Unit]
-Description=vision scratch: one camera in a page (:8131)
+Description=vision scratch: one camera in a page, people found on GPU 1 (:8131)
 After=network-online.target
 
 [Service]
 EnvironmentFile=/opt/home-hub-free/vision-service/scratch/.env
-ExecStart=/usr/bin/python3 /opt/home-hub-free/vision-service/scratch/serve.py
+# GPU 1 (the voice and Whisper's card); GPU 0 is Gemma's.
+Environment=HIP_VISIBLE_DEVICES=1
+# The old service's libraries (YOLO, torch for ROCm, OpenCV): borrowed, not copied.
+ExecStart=/opt/home-hub-free/vision-service/.venv/bin/python /opt/home-hub-free/vision-service/scratch/serve.py
 Restart=on-failure
 
 [Install]
